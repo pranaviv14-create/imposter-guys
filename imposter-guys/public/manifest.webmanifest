@@ -1,0 +1,9 @@
+{
+  "name": "IMPOSTER GUYS",
+  "short_name": "Imposter Guys",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#6cc8ff",
+  "theme_color": "#6cc8ff",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

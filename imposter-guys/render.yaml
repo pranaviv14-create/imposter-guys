@@ -1,0 +1,9 @@
+# Render blueprint: one free web service that runs the game server (and can also serve the site itself).
+services:
+  - type: web
+    name: imposter-guys
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
