@@ -34,13 +34,13 @@ test('scoring: caught, escape, tie', () => {
   const ids = ['a', 'b', 'c', 'd'];
   const caught = scoreRound({ playerIds: ids, imposterId: 'a', word: 'w', category: 'c', votes: { b: 'a', c: 'a', d: 'b', a: 'b' } });
   assert.equal(caught.caught, false, '2-2 tie lets the imposter escape');
-  assert.deepEqual(caught.deltas, { a: 1, b: 1, c: 1, d: 0 });
+  assert.deepEqual(caught.deltas, { a: 2, b: 0, c: 0, d: 0 });
   const clear = scoreRound({ playerIds: ids, imposterId: 'a', word: 'w', category: 'c', votes: { b: 'a', c: 'a', d: 'a', a: 'b' } });
   assert.equal(clear.caught, true);
   assert.deepEqual(clear.deltas, { a: 0, b: 1, c: 1, d: 1 });
   const self = scoreRound({ playerIds: ids, imposterId: 'a', word: 'w', category: 'c', votes: { a: 'a', z: 'a', b: 'zzz' } });
   assert.deepEqual(self.votes, {}, 'self votes, outsiders and unknown targets are ignored');
-  assert.equal(self.deltas.a, 1);
+  assert.equal(self.deltas.a, 2);
 });
 
 test('clue filter', () => {
@@ -268,7 +268,7 @@ test('scoring with two imposters', () => {
   const r2 = scoreRound({ playerIds: ids, imposterIds: ['a', 'b'], word: 'w', category: 'c', votes: { c: 'a', d: 'a', e: 'a', a: 'c', b: 'd' } });
   assert.deepEqual(r2.caughtIds, ['a']);
   assert.equal(r2.caught, false, 'the crew only wins when every imposter is caught');
-  assert.deepEqual(r2.deltas, { a: 0, b: 1, c: 1, d: 1, e: 1 });
+  assert.deepEqual(r2.deltas, { a: 0, b: 2, c: 0, d: 0, e: 0 });
 });
 
 test('one word only, and a misheard word can be fixed by its owner', () => {

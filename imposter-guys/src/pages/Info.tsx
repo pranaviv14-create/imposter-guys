@@ -31,8 +31,8 @@ export function HowTo() {
           <div className="panel glass col" style={{ background: 'var(--yellow)' }}>
             <h3>Scoring</h3>
             <div className="list">
-              <div className="li"><span className="pts">+1</span><span>to the <b>imposter</b> for escaping the vote</span></div>
-              <div className="li"><span className="pts">+1</span><span>to every <b>crewmate</b> who voted for the real imposter</span></div>
+              <div className="li"><span className="pts">+2</span><span>to the <b>imposter</b> for escaping the vote</span></div>
+              <div className="li"><span className="pts">+1</span><span>to every <b>crewmate</b> who voted for an imposter when the crew wins</span></div>
               <div className="li"><span className="pts">+0</span><span>for an imposter who gets caught</span></div>
             </div>
           </div>

@@ -5,11 +5,11 @@ import type { RoundResult } from './types.ts';
  * Used by the online server and by the offline pass-the-device engine.
  *
  *  - An imposter is CAUGHT only when they got more votes than every crewmate (a tie lets them slip away).
- *  - Each imposter who escapes -> +1. A caught imposter -> +0.
- *  - Every crewmate who voted for a real imposter -> +1 (good detective work always pays).
+ *  - Each imposter who escapes -> +2. A caught imposter -> +0.
+ *  - Every crewmate who voted for a real imposter -> +1 when the crew wins.
  *  - The crew wins the game only when every imposter was caught.
  */
-export const POINTS = { imposterEscape: 1, crewCorrectVote: 1 } as const;
+export const POINTS = { imposterEscape: 2, crewCorrectVote: 1 } as const;
 
 export function scoreRound(input: {
   playerIds: string[];
@@ -38,7 +38,7 @@ export function scoreRound(input: {
   for (const id of playerIds) deltas[id] = 0;
   for (const id of imposterIds) if (!caughtIds.includes(id) && id in deltas) deltas[id] += POINTS.imposterEscape;
   for (const [voter, target] of Object.entries(votes)) {
-    if (!imps.has(voter) && imps.has(target)) deltas[voter] += POINTS.crewCorrectVote;
+    if (caught && !imps.has(voter) && imps.has(target)) deltas[voter] += POINTS.crewCorrectVote;
   }
   return { imposterIds, caughtIds, imposterId: imposterIds[0] ?? '', word, category, votes, tally, caught, winner: caught ? 'crew' : 'imposter', deltas };
 }

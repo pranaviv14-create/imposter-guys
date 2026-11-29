@@ -395,3 +395,31 @@ input.text.big-word { font-family: var(--display); font-size: 22px; font-weight:
 @media (max-width: 760px) and (max-height: 600px) { .tagline { display: none; } }
 @media (max-height: 560px) and (min-width: 761px) { .dock .main { max-height: 56vh; } .home .facts { display: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+@media (max-width: 760px) {
+  .hud-top { align-items: center; gap: 4px; }
+  .code-box { padding: 2px 3px 2px 6px; gap: 2px; }
+  .code-box small { display: none; }
+  .code-box b { font-size: 15px; letter-spacing: .05em; }
+  .hud-top .icon-btn { width: clamp(30px, 9vw, 42px); height: clamp(34px, 10vw, 42px); }
+  .hud-actions { gap: 2px; }
+  .phase-pill { min-height: 36px; padding: 2px 9px; }
+  .phase-pill .timer { width: 32px; height: 32px; }
+  body:has(.hud) .tag { flex-direction: column-reverse; gap: 3px; }
+  body:has(.hud) .tag .pill { flex-direction: column; gap: 0; padding: 2px 6px; }
+  body:has(.hud) .tag .pill::before, body:has(.hud) .bubble::after { display: none; }
+  body:has(.hud) .bubble { max-width: min(24vw, 100px); overflow-wrap: anywhere; font-size: 12px; }
+  body:has(canvas#stage) [data-phase="voting"] .main { display: none; }
+  [data-phase="discussion"] .main > :not(.row.wrap),
+  [data-phase="discussion"] .main .row.wrap > .muted { display: none; }
+  [data-phase="discussion"] .row.wrap { justify-content: center; }
+  [data-phase="discussion"] .main, [data-phase="results"] .main.tall {
+    background: transparent; border: 0; box-shadow: none; backdrop-filter: none; padding: 6px;
+  }
+  body:has(canvas#stage) [data-phase="results"] .main > :is(.list,h3,.votes-list) { display: none; }
+  [data-phase="results"] .result-hero { background: var(--cream); border-radius: 14px; padding: 4px; }
+  [data-phase="results"] .result-hero .big { font-size: 19px; }
+  [data-phase="results"] .champ { display: none; }
+  [data-phase="results"] .end-row { flex-direction: row; justify-content: center; gap: 4px; }
+  [data-phase="results"] .end-row .btn { min-height: 36px; padding: 4px 8px; font-size: 13px; }
+}

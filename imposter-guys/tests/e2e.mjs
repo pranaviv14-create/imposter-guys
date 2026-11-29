@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const BASE = process.env.BASE ?? 'http://localhost:8787';
-const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] });
+const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required'] });
 const log = (...a) => console.log('•', ...a);
 
 async function enter(name, code) {
@@ -53,14 +53,14 @@ async function peek(p) {
   await p.mouse.up();
   return /IMPOSTER/.test(text);
 }
-/** tap the 3D character standing under a name label */
+/** tap the 3D character standing above a name label */
 async function tapGuy(p, label) {
   const box = await p.locator('.tag', { has: p.locator('.nm', { hasText: label }) }).boundingBox();
   if (process.env.DEBUG_TAP) {
     await p.evaluate(() => { if (window.__dbg) return; window.__dbg = 1; for (const t of ['pointerdown', 'pointerup', 'pointercancel']) window.addEventListener(t, (e) => console.log('EV', t, e.target.id || e.target.className, Math.round(e.clientX), Math.round(e.clientY), Math.round(e.timeStamp)), true); });
-    console.log('tap', label, JSON.stringify(box), await p.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e.id + '|' + e.className; }, [box.x + box.width / 2, box.y + box.height + 95]));
+    console.log('tap', label, JSON.stringify(box), await p.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e.id + '|' + e.className; }, [box.x + box.width / 2, box.y - 65]));
   }
-  await p.touchscreen.tap(box.x + box.width / 2, box.y + box.height + 95);
+  await p.touchscreen.tap(box.x + box.width / 2, box.y - 65);
 }
 const bubbleOf = (p, label) => p.locator('.tag', { has: p.locator('.nm', { hasText: label }) }).locator('.bubble').textContent();
 let games = 1;
@@ -179,11 +179,11 @@ assert.match(await A.textContent('#next-round'), /Next game \(2\)/);
 games = 2;
 await A.click('#next-round');
 imp = await playGame('Ben');
-for (const p of all) await p.click(`[data-vote="${target(p)}"]`);
+for (const p of all) { await tapGuy(p, target(p)); await p.click('#vote-this'); }
 await waitPhase(A, /caught|escaped/);
 await A.click('#end-match');
 await waitPhase(A, /final rankings/);
-await A.waitForSelector('[data-testid=champion]');
+await A.waitForSelector('[data-testid=champion]', { state: 'attached' });
 await A.waitForTimeout(3200);
 await shot(A, '08-final-results');
 log('final:', await A.textContent('[data-testid=champion]'));

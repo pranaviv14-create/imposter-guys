@@ -135,17 +135,17 @@ export function Room({ code }: { code: string }) {
       const stream = faces[p.id];
       return {
         id: p.id, look: p.look, name: me ? `${p.name} (you)` : p.name, tag, tagKind, anim,
-        bubble: s.phase === 'clues' || s.phase === 'discussion' || s.phase === 'voting' ? wordsOf(p.id) : null,
+        bubble: s.phase === 'clues' || s.phase === 'discussion' || s.phase === 'voting' ? wordsOf(p.id) : s.phase === 'results' ? `#${1 + s.players.filter((other) => other.score > p.score).length} · ${p.score} pts` : null,
         face: me ? (camOn ? 'local' : null) : p.camOn && stream ? stream : null,
         dim: !p.connected, glow: p.id === turnId || (s.phase === 'results' && !!r?.imposterIds.includes(p.id)),
         faceTo: s.phase === 'results' && pointing && r ? r.votes[p.id] ?? null : null,
       };
     });
     return {
-      mode: 'ring', actors, namesBelow: s.phase === 'lobby', focus: turnId ?? (s.phase === 'results' && !pointing ? r?.imposterId : null),
+      mode: 'ring', actors, namesBelow: true, focus: turnId ?? (s.phase === 'results' && !pointing ? r?.imposterId : null),
       // on tall (phone) screens the Guys stand lower while words are in play, so the word bubbles clear the top bar
       // (phones put 4+ players in two rows, which need to sit a bit lower to clear the top bar)
-      frame: s.phase === 'results' ? { wide: [0.5, 0.27], tall: [0.5, 0.3 + rowsDrop] } : s.phase === 'clues' || s.phase === 'discussion' || s.phase === 'voting' ? { wide: [0.5, 0.42], tall: [0.5, 0.5 + rowsDrop] } : { wide: [0.5, 0.39], tall: [0.5, 0.4 + rowsDrop] },
+      frame: s.phase === 'results' ? { wide: [0.5, 0.27], tall: [0.5, 0.46] } : s.phase === 'clues' || s.phase === 'discussion' || s.phase === 'voting' ? { wide: [0.5, 0.42], tall: [0.5, s.phase === 'voting' ? 0.48 : 0.40] } : { wide: [0.5, 0.39], tall: [0.5, 0.4 + rowsDrop] },
       // tap a Guy: see their words, fix your own, or (while voting) vote for them
       onTap: (id) => { if ((s.phase === 'clues' || s.phase === 'discussion' || s.phase === 'voting') && s.players.find((p) => p.id === id)?.active) setSel(id); },
     };
@@ -198,7 +198,7 @@ export function Room({ code }: { code: string }) {
   const total = s.phase === 'reveal' ? REVEAL_SECS : s.phase === 'clues' ? s.settings.turnSecs : s.phase === 'discussion' ? s.settings.discussSecs : s.settings.voteSecs;
 
   return (
-    <div className="hud">
+    <div className="hud" data-phase={s.phase}>
       <div className="hud-top">
         <div className="code-box">
           <div><small>Room code</small><b data-testid="room-code">{s.code}</b></div>
@@ -534,7 +534,7 @@ function WordsSheet({ s, id, onClose }: { s: PublicState; id: string; onClose: (
         {!words.length && <p className="muted">{me ? "You haven't said a word yet." : 'No words yet.'}</p>}
         {words.map((c) => me
           ? <EditWord key={c.round} round={c.round} text={c.text} edited={!!c.edited} />
-          : <div key={c.round} className="word-row"><small>Round {c.round}</small><b>{c.text}</b>{c.edited && <i>edited</i>}</div>)}
+          : <div key={c.round} className="word-row"><b>{c.text}</b>{c.edited && <i>edited</i>}</div>)}
         {me && words.length > 0 && <p className="muted">Mic heard it wrong? Fix it here. Everyone sees that a word was edited.</p>}
         {canVote && <Btn color="pink" size="big" block id="vote-this" onClick={() => { sound.play('vote'); net.send({ t: 'vote', target: id }); onClose(); }}>Vote for {p.name}</Btn>}
         {s.phase === 'voting' && !me && s.you.vote && <p className="muted">{s.you.vote === id ? 'You voted for this player.' : 'Your vote is already locked in.'}</p>}
@@ -548,8 +548,8 @@ function EditWord({ round, text, edited }: { round: number; text: string; edited
   const changed = v.trim() !== '' && v.trim() !== text;
   return (
     <form className="word-row" onSubmit={(e) => { e.preventDefault(); if (changed) net.send({ t: 'edit', round, text: v.trim() }); }}>
-      <small>Round {round}{edited ? ' · edited' : ''}</small>
-      <input className="text" data-edit={round} maxLength={24} value={v} placeholder="Your word" autoComplete="off" autoCapitalize="off" enterKeyHint="done" onChange={(e) => setV(e.target.value.replace(/\s+/g, ''))} />
+      {edited && <small>Edited</small>}
+      <input className="text" aria-label={`Edit word ${round}`} data-edit={round} maxLength={24} value={v} placeholder="Your word" autoComplete="off" autoCapitalize="off" enterKeyHint="done" onChange={(e) => setV(e.target.value.replace(/\s+/g, ''))} />
       <Btn size="small" color="mint" type="submit" disabled={!changed}>Save</Btn>
     </form>
   );
@@ -609,9 +609,9 @@ function ResultsPanel({ s, isHost, name, final, onRules }: { s: PublicState; isH
       </div>}
       <h3 className="center">{final ? 'Final rankings' : 'Rankings so far'}</h3>
       <div className="list" aria-label="Scoreboard">
-        {board.map((p, i) => (
+        {board.map((p) => (
           <div className="li" key={p.id} style={{ padding: '5px 12px' }}>
-            <span className={`rank r${i + 1}`} style={{ width: 28, height: 28, fontSize: 14 }}>{i + 1}</span><ColorDot hex={colorOf(p.look.color).hex} />
+            <span className={`rank r${board.findIndex((other) => other.score === p.score) + 1}`} style={{ width: 28, height: 28, fontSize: 14 }}>{board.findIndex((other) => other.score === p.score) + 1}</span><ColorDot hex={colorOf(p.look.color).hex} />
             <span className="grow">{p.name}</span>{(r.deltas[p.id] ?? 0) > 0 && <span className="delta">+{r.deltas[p.id]}</span>}<span className="pts">{p.score}</span>
           </div>
         ))}
