@@ -93,7 +93,7 @@ export function Room({ code }: { code: string }) {
   }, [s]);
 
   // results choreography: everyone points at who they voted for, then the party (or the sulk) starts
-  const resultKey = s?.phase === 'results' ? s.round : 0;
+  const resultKey = s?.phase === 'results' && !s.matchOver ? s.round : 0;
   useEffect(() => {
     if (!resultKey) { setPointing(false); return; }
     setPointing(true);
@@ -111,7 +111,7 @@ export function Room({ code }: { code: string }) {
     const turnId = s.phase === 'clues' ? s.turnOrder[s.turnIndex] : null;
     // every word a player has said this game floats over their head, newest last
     const wordsOf = (id: string) => s.clues.filter((c) => c.playerId === id).map((c) => c.text).join(' · ') || null;
-    const rowsDrop = s.players.length >= 4 ? 0.07 : 0;
+    const rowsDrop = s.players.length > 5 ? 0.04 : 0;
     const actors: ActorSpec[] = s.players.map((p, i) => {
       const me = p.id === s.you.id;
       let anim: Anim = 'idle';
@@ -132,20 +132,25 @@ export function Room({ code }: { code: string }) {
         else anim = imp ? (r.caughtIds.includes(p.id) ? 'defeat' : 'celebrate') : r.caught ? 'celebrate' : 'shock';
         if (imp) { tag = 'IMPOSTER'; tagKind = 'pink'; }
       }
+      const rank = 1 + s.players.filter(other => other.score > p.score).length;
+      if (s.matchOver) {
+        tag = undefined;
+        anim = rank === 1 ? 'celebrate' : rank <= 3 ? 'dance' : 'idle';
+      }
       const stream = faces[p.id];
       return {
-        id: p.id, look: p.look, name: me ? `${p.name} (you)` : p.name, tag, tagKind, anim,
-        bubble: s.phase === 'clues' || s.phase === 'discussion' || s.phase === 'voting' ? wordsOf(p.id) : s.phase === 'results' ? `#${1 + s.players.filter((other) => other.score > p.score).length} · ${p.score} pts` : null,
+        rank: s.matchOver ? rank : undefined, id: p.id, look: p.look, name: me ? `${p.name} (you)` : p.name, tag, tagKind, anim,
+        bubble: s.phase === 'clues' || s.phase === 'discussion' || s.phase === 'voting' ? wordsOf(p.id) : s.phase === 'results' ? `#${rank} · ${p.score} pts` : null,
         face: me ? (camOn ? 'local' : null) : p.camOn && stream ? stream : null,
-        dim: !p.connected, glow: p.id === turnId || (s.phase === 'results' && !!r?.imposterIds.includes(p.id)),
-        faceTo: s.phase === 'results' && pointing && r ? r.votes[p.id] ?? null : null,
+        dim: !p.connected, glow: s.matchOver ? rank === 1 : p.id === turnId || (s.phase === 'results' && !!r?.imposterIds.includes(p.id)),
+        faceTo: !s.matchOver && s.phase === 'results' && pointing && r ? r.votes[p.id] ?? null : null,
       };
     });
     return {
-      mode: 'ring', actors, namesBelow: true, focus: turnId ?? (s.phase === 'results' && !pointing ? r?.imposterId : null),
+      mode: 'ring', actors, namesBelow: true, focus: s.matchOver ? null : turnId ?? (s.phase === 'results' && !pointing ? r?.imposterId : null),
       // on tall (phone) screens the Guys stand lower while words are in play, so the word bubbles clear the top bar
       // (phones put 4+ players in two rows, which need to sit a bit lower to clear the top bar)
-      frame: s.phase === 'results' ? { wide: [0.5, 0.27], tall: [0.5, 0.46] } : s.phase === 'clues' || s.phase === 'discussion' || s.phase === 'voting' ? { wide: [0.5, 0.42], tall: [0.5, s.phase === 'voting' ? 0.48 : 0.40] } : { wide: [0.5, 0.39], tall: [0.5, 0.4 + rowsDrop] },
+      frame: s.matchOver ? { wide: [0.5, 0.38], tall: [0.5, 0.48] } : s.phase === 'results' ? { wide: [0.5, 0.27], tall: [0.5, 0.46] } : s.phase === 'clues' || s.phase === 'discussion' || s.phase === 'voting' ? { wide: [0.5, 0.42], tall: [0.5, s.phase === 'voting' ? 0.48 : 0.40] } : { wide: [0.5, 0.39], tall: [0.5, 0.4 + rowsDrop] },
       // tap a Guy: see their words, fix your own, or (while voting) vote for them
       onTap: (id) => { if ((s.phase === 'clues' || s.phase === 'discussion' || s.phase === 'voting') && s.players.find((p) => p.id === id)?.active) setSel(id); },
     };
@@ -593,11 +598,11 @@ function ResultsPanel({ s, isHost, name, final, onRules }: { s: PublicState; isH
   return (
     <>
       <div className="result-hero">
-        <div className={`big ${r.caught ? 'crew' : 'imp'}`} data-testid="result-title">{r.caught ? 'The crew wins!' : many ? 'The imposters win!' : 'The imposter wins!'}</div>
+        {!final && <><div className={`big ${r.caught ? 'crew' : 'imp'}`} data-testid="result-title">{r.caught ? 'The crew wins!' : many ? 'The imposters win!' : 'The imposter wins!'}</div>
         <p style={{ marginTop: 6 }}>
           {r.imposterIds.map((id, i) => <span key={id}>{i > 0 && ', '}<b data-testid="imposter-name">{name(id)}</b> ({r.caughtIds.includes(id) ? 'caught' : 'escaped'})</span>)}
           {many ? ' were the imposters.' : ' was the imposter.'} The word was <span className="chip yellow" data-testid="result-word">{r.word}</span>
-        </p>
+        </p></>}
         {final && <p className="champ" data-testid="champion">🏆 {champs.map((p) => p.name).join(' & ')} win{champs.length === 1 ? 's' : ''} after {s.game} game{s.game === 1 ? '' : 's'} with {board[0].score} point{board[0].score === 1 ? '' : 's'}!</p>}
       </div>
       {!final && <div className="votes-list" aria-label="Who voted for whom">
@@ -612,7 +617,7 @@ function ResultsPanel({ s, isHost, name, final, onRules }: { s: PublicState; isH
         {board.map((p) => (
           <div className="li" key={p.id} style={{ padding: '5px 12px' }}>
             <span className={`rank r${board.findIndex((other) => other.score === p.score) + 1}`} style={{ width: 28, height: 28, fontSize: 14 }}>{board.findIndex((other) => other.score === p.score) + 1}</span><ColorDot hex={colorOf(p.look.color).hex} />
-            <span className="grow">{p.name}</span>{(r.deltas[p.id] ?? 0) > 0 && <span className="delta">+{r.deltas[p.id]}</span>}<span className="pts">{p.score}</span>
+            <span className="grow">{p.name}</span>{!final && (r.deltas[p.id] ?? 0) > 0 && <span className="delta">+{r.deltas[p.id]}</span>}<span className="pts">{p.score}</span>
           </div>
         ))}
       </div>

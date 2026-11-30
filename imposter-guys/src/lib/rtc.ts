@@ -100,7 +100,7 @@ class FaceMesh {
     pc.onicecandidate = (e) => { if (e.candidate) net.send({ t: 'signal', to: id, data: { k: 'ice', c: e.candidate.toJSON(), sid } satisfies Sig }); };
     pc.ontrack = (e) => {
       if (e.track.kind === 'audio') return this.playAudio(id, e.track);
-      const stream = e.streams[0] ?? new MediaStream([e.track]);
+      const stream = new MediaStream([e.track]);
       remoteFaces.set({ ...remoteFaces.get(), [id]: stream });
     };
     const rebuild = () => {
@@ -122,11 +122,11 @@ class FaceMesh {
   }
 
   private applyTrack(p: Peer) {
-    const tx = p.pc.getTransceivers()[0];
+    const tx = p.pc.getTransceivers().find(t => t.receiver.track.kind === 'video');
     if (!tx) return;
     const track = faceCam.on ? faceCam.getStream().getVideoTracks()[0] ?? null : null;
     if (tx.sender.track !== track) void tx.sender.replaceTrack(track).catch(() => {});
-    const ax = p.pc.getTransceivers()[1];
+    const ax = p.pc.getTransceivers().find(t => t.receiver.track.kind === 'audio');
     const voice = mic.on ? mic.track() : null;
     if (ax && ax.sender.track !== voice) void ax.sender.replaceTrack(voice).catch(() => {});
   }
@@ -159,9 +159,9 @@ class FaceMesh {
         const p = this.create(from, s.sid, s.inst);
         await p.pc.setRemoteDescription({ type: 'offer', sdp: s.sdp });
         p.hasRemote = true;
-        const tx = p.pc.getTransceivers()[0];
+        const tx = p.pc.getTransceivers().find(t => t.receiver.track.kind === 'video');
         if (tx) tx.direction = 'sendrecv';
-        const ax = p.pc.getTransceivers()[1];
+        const ax = p.pc.getTransceivers().find(t => t.receiver.track.kind === 'audio');
         if (ax) ax.direction = 'sendrecv';
         this.applyTrack(p);
         await p.pc.setLocalDescription(await p.pc.createAnswer());

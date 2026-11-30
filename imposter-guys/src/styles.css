@@ -439,3 +439,9 @@ input.text.big-word { font-family: var(--display); font-size: 22px; font-weight:
   body:has(.hud) .tag .nm { max-width: min(18vw, 74px); }
   body:has(.hud) .tag .badge { font-size: 8px; }
 }
+
+.tag.crowded .pill { max-width: 100%; flex-direction: column; gap: 0; padding: 2px 4px; }
+.tag.crowded .pill::before { display: none; }
+.tag.crowded .nm, .tag.crowded .badge, .tag.crowded .bubble { max-width: 100%; }
+.tag.crowded .badge { padding: 0 2px; font-size: 8px; }
+[data-phase="results"] .result-hero:has(.champ) .champ { display: block; }

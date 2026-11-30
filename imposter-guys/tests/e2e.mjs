@@ -185,6 +185,17 @@ await A.click('#end-match');
 await waitPhase(A, /final rankings/);
 await A.waitForSelector('[data-testid=champion]', { state: 'attached' });
 await A.waitForTimeout(3200);
+assert.equal(await A.getByTestId('result-title').count(), 0);
+const podium = await A.evaluate(() => [...window.__stage.actors.values()].map(a => ({
+  rank: a.spec.rank, height: a.slot.y, anim: a.spec.anim
+})));
+for (const a of podium) {
+  if (a.rank === 1) assert.equal(a.anim, 'celebrate');
+  for (const b of podium) {
+    if (a.rank === b.rank) assert.equal(a.height, b.height);
+    if (a.rank <= 3 && a.rank < b.rank) assert.ok(a.height > b.height);
+  }
+}
 await shot(A, '08-final-results');
 log('final:', await A.textContent('[data-testid=champion]'));
 assert.match(await A.textContent('#next-round'), /New match/);

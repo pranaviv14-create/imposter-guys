@@ -20,6 +20,7 @@ export interface ActorSpec {
   face?: 'local' | MediaStream | null;
   dim?: boolean;
   glow?: boolean;
+  rank?: number;
   /** turn towards this other actor (used when votes are revealed) */
   faceTo?: string | null;
 }
@@ -245,7 +246,15 @@ export class Stage {
       return out;
     }
     // ring: an arc open towards the camera (wide) or stacked rows on stepped podiums (tall)
-    if (!this.tall) {
+    if (this.spec.actors.some(a => a.rank !== undefined)) {
+      const ordered = [...this.spec.actors].sort((a, b) => (a.rank ?? n) - (b.rank ?? n));
+      const positions = Array.from({ length: n }, (_, i) => i - (n - 1) / 2).sort((a, b) => Math.abs(a) - Math.abs(b));
+      return this.spec.actors.map(a => ({
+        x: positions[ordered.indexOf(a)] * 1.55, y: 0.22 + Math.max(0, 4 - (a.rank ?? n)) * 0.55,
+        z: 0, yaw: 0, scale: 1
+      }));
+    }
+    if (!this.tall && n <= 5) {
       // kept inside the props round the rim, so nobody stands inside a windmill or a lollipop
       const R = 3.5;
       const step = Math.min(0.44, 2.2 / Math.max(1, n - 1));
@@ -256,14 +265,14 @@ export class Stage {
         out.push({ x, y: 0.22, z, yaw: Math.atan2(-x * 0.55, 6 - z), scale: 1 });
       }
     } else {
-      const perRow = Math.min(4, n);
+      const perRow = Math.min(5, n);
       const rows = Math.ceil(n / perRow);
       for (let i = 0; i < n; i++) {
         const row = Math.floor(i / perRow);
         const inRow = Math.min(perRow, n - row * perRow);
         const col = i - row * perRow;
         // back rows stand clearly higher (stepped podiums) so their heads and names show above the front row
-        const x = (col - (inRow - 1) / 2) * 1.2;
+        const x = (col - (inRow - 1) / 2) * (this.tall ? 1.38 : 1.65);
         out.push({ x, y: 0.22 + row * 2.95, z: 0.9 - row * 1.0 + (rows - 1) * 0.4, yaw: -x * 0.08, scale: 1 });
       }
     }
@@ -293,12 +302,12 @@ export class Stage {
       for (const a of this.actors.values()) { halfW = Math.max(halfW, Math.abs(a.slot.x) + 0.85); top = Math.max(top, a.slot.y + 2.3); zBack = Math.min(zBack, a.slot.z); }
       const n = this.actors.size;
       // phones stack big groups in rows: step back a little per extra row so every head and name stays in view
-      const rows = this.tall ? new Set([...this.actors.values()].map((a) => a.slot.y)).size : 1;
-      const d = fit(halfW, this.tall ? 7.8 : 5.6 + 0.42 * n) * zoom * (1 + 0.12 * (rows - 1));
+      const rows = Math.ceil(n / 5);
+      const d = Math.max(top / (2 * TAN * 0.55), fit(halfW, this.tall ? 7.8 : 5.6 + 0.42 * n)) * zoom * (1 + 0.12 * (rows - 1));
       this.goalPos.set(0, 2.9 + top * 0.25, d + 1.2);
       this.goalTarget.set(0, top * 0.42, zBack * 0.35);
       const f = this.spec.focus ? this.actors.get(this.spec.focus) : null;
-      if (f && !this.tall) {
+      if (f && !this.tall && n <= 5) {
         this.goalTarget.lerp(new THREE.Vector3(f.slot.x, f.slot.y + 1, f.slot.z), 0.3);
         this.goalPos.lerp(new THREE.Vector3(f.slot.x, f.slot.y + 1.6, f.slot.z + 5), 0.16);
       }
@@ -317,7 +326,13 @@ export class Stage {
         v.muted = true;
         v.playsInline = true;
         v.autoplay = true;
+        v.setAttribute('playsinline', '');
+        v.style.cssText = 'position:fixed;width:1px;height:1px;pointer-events:none;opacity:0';
+        document.body.appendChild(v);
         v.srcObject = f;
+        const resume = () => { if (v.srcObject && v.paused) void v.play().catch(() => {}); };
+        v.onloadedmetadata = resume;
+        v.oncanplay = resume;
         v.play().catch(() => {});
         const tex = new THREE.VideoTexture(v);
         tex.colorSpace = THREE.SRGBColorSpace;
@@ -332,7 +347,7 @@ export class Stage {
     }
   }
   private releaseVideo(a: Actor) {
-    if (a.video) { a.video.srcObject = null; a.video = null; }
+    if (a.video) { a.video.srcObject = null; a.video.remove(); a.video = null; }
     a.videoTex?.dispose();
     a.videoTex = null;
     a.stream = null;
@@ -343,6 +358,7 @@ export class Stage {
     const el = a.label;
     el.style.display = s.name ? '' : 'none';
     el.classList.toggle('dim', !!s.dim);
+    el.classList.toggle('crowded', this.spec.mode === 'ring' && this.spec.actors.length >= 5);
     el.classList.toggle('glow', !!s.glow);
     const bubble = el.children[0] as HTMLElement;
     const pill = el.children[1] as HTMLElement;
@@ -526,6 +542,11 @@ export class Stage {
         this.v.project(this.camera);
         const x = (this.v.x * 0.5 + 0.5) * this.w;
         const y = (-this.v.y * 0.5 + 0.5) * this.h;
+        if (a.label.classList.contains('crowded')) {
+          const spacing = this.tall ? 1.38 : 1.65;
+          const depth = a.pos.distanceTo(this.camera.position);
+          a.label.style.width = Math.max(24, Math.floor(spacing * this.h / (2 * TAN * depth)) - 6) + 'px';
+        } else if (a.label.style.width) a.label.style.width = '';
         const anchorY = this.spec.namesBelow ? '4px' : '-100%';
         a.label.style.transform = `translate(-50%,${anchorY}) translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
         a.label.style.opacity = this.v.z < 1 ? '' : '0';
