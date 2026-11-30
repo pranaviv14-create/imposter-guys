@@ -428,7 +428,7 @@ function LobbyPanel({ s, me, isHost, onMicCheck, onRules }: { s: PublicState; me
       <div className="row wrap">
         <div className="lobby-head">
           <h3>{isHost ? "You're the host" : `Waiting for ${s.players.find((p) => p.id === s.hostId)?.name ?? 'the host'}`}</h3>
-          <p className="muted" data-testid="lobby-status">{why}</p>
+          <p className="muted" data-testid="lobby-status"><span className="lobby-full-status">{why}</span><span className="lobby-ready-count">{present.length < MIN_PLAYERS ? why : `${present.length - unready.length}/${present.length} ready`}</span></p>
         </div>
         <div className="row wrap lobby-btns">
           <Btn size="small" id="rules" onClick={() => { click(); onRules(); }}>{isHost ? 'Rules' : 'How to play'}</Btn>

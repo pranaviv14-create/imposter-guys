@@ -273,7 +273,7 @@ export class Stage {
         const col = i - row * perRow;
         // back rows stand clearly higher (stepped podiums) so their heads and names show above the front row
         const x = (col - (inRow - 1) / 2) * (this.tall ? 1.38 : 1.65);
-        out.push({ x, y: 0.22 + row * 2.95, z: 0.9 - row * 1.0 + (rows - 1) * 0.4, yaw: -x * 0.08, scale: 1 });
+        out.push({ x, y: 0.22 + row * (this.tall ? 2.65 : 2.95), z: 0.9 - row * 1.0 + (rows - 1) * 0.4, yaw: -x * 0.08, scale: 1 });
       }
     }
     return out;
@@ -309,8 +309,8 @@ export class Stage {
       const box = this.spec.box;
       if (rows > 1 && box) {
         const span = Math.max(0.22, box.bottom - box.top);
-        const pitch = 0.18 + (rows - 2) * 0.04;
-        const distance = Math.max(fit(halfW, 6), (top + 0.35) / (2 * TAN * span)) * zoom;
+        const pitch = this.tall ? 0.22 + (rows - 2) * 0.06 : 0.18 + (rows - 2) * 0.04;
+        const distance = Math.max(fit(halfW, 6) * (this.tall && rows > 2 ? 1.04 : 1), (top + 0.35) / (2 * TAN * span)) * zoom;
         this.goalTarget.set(0, top / 2, 0);
         this.goalPos.set(0, top / 2 + distance * Math.sin(pitch), 1.5 + distance * Math.cos(pitch));
       }
@@ -564,7 +564,7 @@ export class Stage {
     }
 
     // keep the space behind the title clear on the home screen
-    this.world.foregroundClouds.visible = !(this.tall && mode === 'ring');
+    this.world.foregroundClouds.visible = mode !== 'ring';
     this.world.orb.visible = mode !== 'solo' && mode !== 'home';
     for (const w of [...this.world.windmills, ...this.world.islets]) w.visible = mode !== 'home';
     this.world.update(t, dt);

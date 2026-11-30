@@ -233,7 +233,7 @@ export class World {
       const y = i % 4 === 0 ? -6 - (i % 3) * 2 : 3 + (i % 6) * 2.6;
       cl.position.set(Math.sin(ang) * rad, y, Math.cos(ang) * rad - 10);
       cl.scale.setScalar(1.1 + (i % 4) * 0.5);
-      (cl.position.z > -3 ? this.foregroundClouds : G).add(cl);
+      (cl.position.z + cl.scale.z * 2 > -5 ? this.foregroundClouds : G).add(cl);
       const speed = 0.25 + (i % 3) * 0.12;
       this.ticks.push((_t, dt) => { cl.position.x += dt * speed; if (cl.position.x > 60) cl.position.x = -60; });
     }
