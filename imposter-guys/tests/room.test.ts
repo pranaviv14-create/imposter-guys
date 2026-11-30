@@ -94,8 +94,11 @@ test('clue order is enforced and the word itself is rejected', () => {
   const crewIdx = t.members.findIndex((_, i) => t.state(i).you.role === 'crew');
   const word = t.state(crewIdx).you.word!;
   while (t.room.turnOrder[t.room.turnIndex] !== t.members[crewIdx].id) t.room.handle(t.room.get(t.room.turnOrder[t.room.turnIndex])!, { t: 'clue', text: 'x' });
+  const before = t.room.clues.length;
   t.room.handle(t.members[crewIdx], { t: 'clue', text: word });
-  assert.ok(t.errors(crewIdx).includes('word'));
+  // refused either as the secret word or, for two-word secrets, as more than one word
+  assert.equal(t.room.clues.length, before, `typing the secret word "${word}" was accepted`);
+  assert.ok(t.errors(crewIdx).some((c) => c !== 'turn'));
   t.room.handle(t.members[crewIdx], { t: 'clue', text: 'fine' });
   assert.equal(t.room.clues.at(-1)!.text, 'fine');
 });

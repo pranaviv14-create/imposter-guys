@@ -48,7 +48,9 @@ interface Actor {
   hit: THREE.Mesh;
   podium: THREE.Group | null;
   video: HTMLVideoElement | null;
-  videoTex: THREE.VideoTexture | null;
+  videoTex: THREE.Texture | null;
+  /** copies each remote video frame onto a canvas (same colour path as your own face) */
+  copyFrame: (() => void) | null;
   stream: MediaStream | null;
   react: { anim: Anim; until: number } | null;
 }
@@ -174,7 +176,7 @@ export class Stage {
         hit.position.y = 0.95;
         hit.userData.id = s.id;
         ch.root.add(hit);
-        a = { spec: s, ch, slot, pos: new THREE.Vector3(slot.x, slot.y, slot.z), yaw: slot.yaw, label, hit, podium: null, video: null, videoTex: null, stream: null, react: null };
+        a = { spec: s, ch, slot, pos: new THREE.Vector3(slot.x, slot.y, slot.z), yaw: slot.yaw, label, hit, podium: null, video: null, videoTex: null, copyFrame: null, stream: null, react: null };
         if (settled) { // walk in from the back of the island
           a.pos.set(slot.x * 1.5, slot.y, -5.2);
         }
@@ -348,8 +350,28 @@ export class Stage {
         v.onloadedmetadata = resume;
         v.oncanplay = resume;
         v.play().catch(() => {});
-        const tex = new THREE.VideoTexture(v);
+        // Remote faces go through a 2D canvas, exactly like your own face does. Uploading the
+        // <video> straight to WebGL washes the colours out in some browsers (notably Safari).
+        const cv = document.createElement('canvas');
+        cv.width = 2;
+        cv.height = 1;
+        const cx = cv.getContext('2d')!;
+        const tex = new THREE.CanvasTexture(cv);
         tex.colorSpace = THREE.SRGBColorSpace;
+        let last = -1;
+        a.copyFrame = () => {
+          if (v.readyState < 2 || !v.videoWidth) return;
+          const t = v.currentTime;
+          if (t === last) return;
+          last = t;
+          if (cv.width !== v.videoWidth || cv.height !== v.videoHeight) {
+            cv.width = v.videoWidth;
+            cv.height = v.videoHeight;
+            tex.dispose(); // size changed: the GPU texture must be recreated
+          }
+          cx.drawImage(v, 0, 0);
+          tex.needsUpdate = true;
+        };
         a.video = v;
         a.videoTex = tex;
         a.stream = f;
@@ -364,6 +386,7 @@ export class Stage {
     if (a.video) { a.video.srcObject = null; a.video.remove(); a.video = null; }
     a.videoTex?.dispose();
     a.videoTex = null;
+    a.copyFrame = null;
     a.stream = null;
   }
 
@@ -494,6 +517,7 @@ export class Stage {
     const { mode } = this.spec;
 
     if (faceCam.version !== this.localVersion) { this.localVersion = faceCam.version; this.localTex.needsUpdate = true; }
+    for (const a of this.actors.values()) a.copyFrame?.();
 
     // camera
     if (mode === 'ambient') {
