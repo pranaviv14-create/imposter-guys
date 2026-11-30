@@ -1,7 +1,7 @@
 import { sanitizeLook } from '../shared/cosmetics.ts';
 import { scoreRound } from '../shared/scoring.ts';
 import {
-  DEFAULT_SETTINGS, MAX_PLAYERS, MIN_PLAYERS, REVEAL_SECS, maxImposters,
+  DEFAULT_SETTINGS, MAX_ONLINE_PLAYERS, MIN_PLAYERS, REVEAL_SECS, maxImposters,
   type ChatLine, type ClientMsg, type Clue, type Look, type Phase, type PublicState, type RoomSettings, type RoundResult, type ServerMsg,
 } from '../shared/types.ts';
 import { cleanText, clueGivesAwayWord, hintFor, pickWord, shuffle } from '../shared/words.ts';
@@ -93,7 +93,7 @@ export class Room {
       this.broadcast();
       return existing;
     }
-    if (this.members.length >= MAX_PLAYERS) return { error: 'full', msg: 'That room is full.' };
+    if (this.members.length >= MAX_ONLINE_PLAYERS) return { error: 'full', msg: 'That room is full.' };
     let name = cleanText(input.name, 14) || 'Guy';
     const taken = (n: string) => this.members.some((m) => m.name.toLowerCase() === n.toLowerCase());
     for (let i = 2; taken(name); i++) name = `${name.replace(/ \d+$/, '').slice(0, 12)} ${i}`;

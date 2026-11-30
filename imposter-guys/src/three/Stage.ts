@@ -306,6 +306,14 @@ export class Stage {
       const d = Math.max(top / (2 * TAN * 0.55), fit(halfW, this.tall ? 7.8 : 5.6 + 0.42 * n)) * zoom * (1 + 0.12 * (rows - 1));
       this.goalPos.set(0, 2.9 + top * 0.25, d + 1.2);
       this.goalTarget.set(0, top * 0.42, zBack * 0.35);
+      const box = this.spec.box;
+      if (rows > 1 && box) {
+        const span = Math.max(0.22, box.bottom - box.top);
+        const pitch = 0.18 + (rows - 2) * 0.04;
+        const distance = Math.max(fit(halfW, 6), (top + 0.35) / (2 * TAN * span)) * zoom;
+        this.goalTarget.set(0, top / 2, 0);
+        this.goalPos.set(0, top / 2 + distance * Math.sin(pitch), 1.5 + distance * Math.cos(pitch));
+      }
       const f = this.spec.focus ? this.actors.get(this.spec.focus) : null;
       if (f && !this.tall && n <= 5) {
         this.goalTarget.lerp(new THREE.Vector3(f.slot.x, f.slot.y + 1, f.slot.z), 0.3);
@@ -496,7 +504,9 @@ export class Stage {
     this.camera.lookAt(this.camTarget);
     const fr = this.spec.frame ? (this.tall ? this.spec.frame.tall : this.spec.frame.wide) : [0.5, 0.5];
     this.frameNow.x += (fr[0] - this.frameNow.x) * damp(3, dt);
-    this.frameNow.y += (fr[1] - this.frameNow.y) * damp(3, dt);
+    const box = mode === 'ring' ? this.spec.box : undefined;
+    const frameY = box ? (box.top + box.bottom) / 2 : fr[1];
+    this.frameNow.y += (frameY - this.frameNow.y) * damp(3, dt);
     this.camera.setViewOffset(this.w, this.h, (0.5 - this.frameNow.x) * this.w, (0.5 - this.frameNow.y) * this.h, this.w, this.h);
 
     if (mode === 'solo' && !this.drag) { this.soloYaw += this.soloVel; this.soloVel *= 0.92; }

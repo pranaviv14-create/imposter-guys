@@ -26,7 +26,7 @@ export function PlayMenu() {
         <span className="col" style={{ gap: 6 }}>
           <h2>Play Online</h2>
           <span className="muted">Create a room, share the code, and bluff your friends from anywhere — with your live face on your Guy.</span>
-          <span className="row wrap more"><span className="chip">3–10 players</span><span className="chip">Room codes</span><span className="chip">Live faces</span></span>
+          <span className="row wrap more"><span className="chip">3–15 players</span><span className="chip">Room codes</span><span className="chip">Live faces</span></span>
         </span>
       </button>
       <button className="panel mode-card" id="mode-offline" onClick={() => { click(); navigate('/play/offline'); }}>

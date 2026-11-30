@@ -105,6 +105,27 @@ export function Room({ code }: { code: string }) {
     return () => clearTimeout(t);
   }, [resultKey]);
 
+  const [stageBox, setStageBox] = useState<{top: number; bottom: number}>();
+  const hasRows = (s?.players.length ?? 0) > 5 && !s?.matchOver;
+  useEffect(() => {
+    if (!hasRows) return;
+    const hud = document.querySelector('.hud');
+    const header = hud?.querySelector('.hud-top');
+    const dock = hud?.querySelector('.dock');
+    if (!hud || !header || !dock) return;
+    const measure = () => {
+      const height = hud.getBoundingClientRect().height;
+      if (!height) return;
+      const top = (header.getBoundingClientRect().bottom + 10) / height;
+      const bottom = (dock.getBoundingClientRect().top - 46) / height;
+      setStageBox(prev => prev?.top === top && prev.bottom === bottom ? prev : { top, bottom });
+    };
+    const observer = new ResizeObserver(measure);
+    for (const el of [hud, header, dock]) observer.observe(el);
+    measure();
+    return () => observer.disconnect();
+  }, [hasRows]);
+
   const scene = useMemo<SceneSpec>(() => {
     if (!s) return { mode: 'ring', actors: [] };
     const r = s.result;
@@ -147,14 +168,14 @@ export function Room({ code }: { code: string }) {
       };
     });
     return {
-      mode: 'ring', actors, namesBelow: true, focus: s.matchOver ? null : turnId ?? (s.phase === 'results' && !pointing ? r?.imposterId : null),
+      mode: 'ring', actors, box: hasRows ? stageBox : undefined, namesBelow: true, focus: s.matchOver ? null : turnId ?? (s.phase === 'results' && !pointing ? r?.imposterId : null),
       // on tall (phone) screens the Guys stand lower while words are in play, so the word bubbles clear the top bar
       // (phones put 4+ players in two rows, which need to sit a bit lower to clear the top bar)
       frame: s.matchOver ? { wide: [0.5, 0.38], tall: [0.5, 0.48] } : s.phase === 'results' ? { wide: [0.5, 0.27], tall: [0.5, 0.46] } : s.phase === 'clues' || s.phase === 'discussion' || s.phase === 'voting' ? { wide: [0.5, 0.42], tall: [0.5, s.phase === 'voting' ? 0.48 : 0.40] } : { wide: [0.5, 0.39], tall: [0.5, 0.4 + rowsDrop] },
       // tap a Guy: see their words, fix your own, or (while voting) vote for them
       onTap: (id) => { if ((s.phase === 'clues' || s.phase === 'discussion' || s.phase === 'voting') && s.players.find((p) => p.id === id)?.active) setSel(id); },
     };
-  }, [s, faces, camOn, pointing]);
+  }, [s, faces, camOn, pointing, hasRows, stageBox]);
   useScene(scene);
 
   const left = useCountdown(s?.deadline ?? null, ns.skew);

@@ -40,7 +40,7 @@ export function HowTo() {
         <div className="grid c2">
           <div className="panel glass col">
             <h3>Two ways to play</h3>
-            <p className="muted"><b>Online:</b> one player creates a room and shares the 5-letter code. 3–10 players, each on their own device. If you join while a round is running you'll watch until the next one starts.</p>
+            <p className="muted"><b>Online:</b> one player creates a room and shares the 5-letter code. 3–15 players, each on their own device. If you join while a round is running you'll watch until the next one starts.</p>
             <p className="muted"><b>Offline:</b> one device for the whole group. Pass it around, hold the button to peek at your role, then give clues out loud.</p>
             <div className="row wrap"><Btn color="pink" onClick={() => navigate('/play/online')}>Play Online</Btn><Btn color="yellow" onClick={() => navigate('/play/offline')}>Play Offline</Btn></div>
           </div>

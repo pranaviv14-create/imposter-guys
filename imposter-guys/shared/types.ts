@@ -29,6 +29,7 @@ export const DEFAULT_SETTINGS: RoomSettings = { imposters: 1, clueRounds: 2, tur
 export const maxImposters = (players: number) => Math.max(1, Math.min(3, Math.floor((players - 1) / 2)));
 export const MIN_PLAYERS = 3;
 export const MAX_PLAYERS = 10;
+export const MAX_ONLINE_PLAYERS = 15;
 export const REVEAL_SECS = 20;
 
 export interface PublicPlayer {

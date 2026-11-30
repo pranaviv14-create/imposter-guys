@@ -193,8 +193,7 @@ the cartoon face.
   recogniser and a fake microphone. On some Android phones the browser pauses the voice-chat
   microphone for a moment while speech recognition is listening.
 - **Pass-the-device (offline) mode still uses the old one-imposter, typed-clue flow.**
-- **Mesh video scales to about 10 players**, which is the room limit. Larger rooms would need
-  an SFU.
+- **Online rooms seat 15 players.** Face and voice streams use a peer mesh. Media performance with all 15 cameras enabled has not been verified.
 - **One server process.** See the architecture note above.
 - **Ambient occlusion is faked** with contact shadows under each character rather than a
   screen-space pass, to keep phones fast.
