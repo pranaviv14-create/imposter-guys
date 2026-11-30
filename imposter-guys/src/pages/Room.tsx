@@ -192,7 +192,7 @@ export function Room({ code }: { code: string }) {
     reveal: ['Secret roles', `${gameOf} · hold your card to peek`],
     clues: [turnId === s.you.id ? 'Your word!' : `${name(turnId)}'s word`, `${gameOf} · Round ${s.clueRound}/${s.settings.clueRounds}${s.category ? ` · ${s.category}` : ''}`],
     discussion: ['Discuss!', 'Who is bluffing?'],
-    voting: ['Vote', `${gameOf} · ${s.players.filter((p) => p.voted).length}/${s.players.filter((p) => p.active && p.connected).length} votes in`],
+    voting: [s.you.vote ? 'Vote locked in' : s.you.role === 'spectator' ? 'Voting' : 'Tap a character to vote', `${gameOf} · ${s.players.filter((p) => p.voted).length}/${s.players.filter((p) => p.active && p.connected).length} votes in`],
     results: [final ? 'Final rankings' : s.result?.caught ? 'Imposter caught!' : 'Imposter escaped!', final ? `${s.game} game${s.game === 1 ? '' : 's'} played` : gameOf],
   };
   const total = s.phase === 'reveal' ? REVEAL_SECS : s.phase === 'clues' ? s.settings.turnSecs : s.phase === 'discussion' ? s.settings.discussSecs : s.settings.voteSecs;

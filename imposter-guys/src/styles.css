@@ -423,3 +423,19 @@ input.text.big-word { font-family: var(--display); font-size: 22px; font-weight:
   [data-phase="results"] .end-row { flex-direction: row; justify-content: center; gap: 4px; }
   [data-phase="results"] .end-row .btn { min-height: 36px; padding: 4px 8px; font-size: 13px; }
 }
+
+@media (max-width: 760px) {
+  body:has(canvas#stage) [data-phase="clues"] .main > .order,
+  [data-phase="clues"] .main > p.muted,
+  [data-phase="clues"] .main > .row > .muted { display: none; }
+  [data-phase="clues"] .main {
+    gap: 6px; padding: 8px; max-height: 32dvh;
+    width: fit-content; max-width: 100%;
+  }
+  [data-phase="clues"] .main:has(form,.speak) { width: min(100%, 410px); }
+  [data-phase="clues"] .main:not(:has(button,form,.peek)) { display: none; }
+  [data-phase="clues"] .speak-btn { width: 44px; height: 44px; }
+  [data-phase="clues"] .heard { margin: 0; font-size: 14px; }
+  body:has(.hud) .tag .nm { max-width: min(18vw, 74px); }
+  body:has(.hud) .tag .badge { font-size: 8px; }
+}

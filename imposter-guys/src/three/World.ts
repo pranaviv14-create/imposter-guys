@@ -93,6 +93,7 @@ export class World {
   private confPos: THREE.Vector3[] = [];
   private confRot: THREE.Vector3[] = [];
   private confLife = 0;
+  foregroundClouds = new THREE.Group();
   orb = new THREE.Group();
   /** the two candy windmills (hidden on the home screen, where they would sit behind the title) */
   windmills: THREE.Group[] = [];
@@ -219,6 +220,7 @@ export class World {
       m(G, new THREE.SphereGeometry(0.2, 16, 12), toy('#ffd23f'), [d * 6.25, 5.6, -6.3]);
     }
 
+    G.add(this.foregroundClouds);
     // ---------- clouds
     const cloudMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, emissive: '#bcdcff', emissiveIntensity: 0.35, fog: false });
     const puff = new THREE.SphereGeometry(1, 16, 12);
@@ -231,7 +233,7 @@ export class World {
       const y = i % 4 === 0 ? -6 - (i % 3) * 2 : 3 + (i % 6) * 2.6;
       cl.position.set(Math.sin(ang) * rad, y, Math.cos(ang) * rad - 10);
       cl.scale.setScalar(1.1 + (i % 4) * 0.5);
-      G.add(cl);
+      (cl.position.z > -3 ? this.foregroundClouds : G).add(cl);
       const speed = 0.25 + (i % 3) * 0.12;
       this.ticks.push((_t, dt) => { cl.position.x += dt * speed; if (cl.position.x > 60) cl.position.x = -60; });
     }

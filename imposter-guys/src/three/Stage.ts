@@ -256,7 +256,7 @@ export class Stage {
         out.push({ x, y: 0.22, z, yaw: Math.atan2(-x * 0.55, 6 - z), scale: 1 });
       }
     } else {
-      const perRow = n <= 3 ? n : n <= 8 ? Math.ceil(n / 2) : Math.ceil(n / 3);
+      const perRow = Math.min(4, n);
       const rows = Math.ceil(n / perRow);
       for (let i = 0; i < n; i++) {
         const row = Math.floor(i / perRow);
@@ -264,7 +264,7 @@ export class Stage {
         const col = i - row * perRow;
         // back rows stand clearly higher (stepped podiums) so their heads and names show above the front row
         const x = (col - (inRow - 1) / 2) * 1.2;
-        out.push({ x, y: 0.22 + row * 1.55, z: 0.9 - row * 1.0 + (rows - 1) * 0.4, yaw: -x * 0.08, scale: 1 });
+        out.push({ x, y: 0.22 + row * 2.95, z: 0.9 - row * 1.0 + (rows - 1) * 0.4, yaw: -x * 0.08, scale: 1 });
       }
     }
     return out;
@@ -294,11 +294,11 @@ export class Stage {
       const n = this.actors.size;
       // phones stack big groups in rows: step back a little per extra row so every head and name stays in view
       const rows = this.tall ? new Set([...this.actors.values()].map((a) => a.slot.y)).size : 1;
-      const d = fit(halfW, this.tall ? 12.5 : 5.6 + 0.42 * n) * zoom * (1 + 0.6 * (rows - 1));
+      const d = fit(halfW, this.tall ? 7.8 : 5.6 + 0.42 * n) * zoom * (1 + 0.12 * (rows - 1));
       this.goalPos.set(0, 2.9 + top * 0.25, d + 1.2);
       this.goalTarget.set(0, top * 0.42, zBack * 0.35);
       const f = this.spec.focus ? this.actors.get(this.spec.focus) : null;
-      if (f) {
+      if (f && !this.tall) {
         this.goalTarget.lerp(new THREE.Vector3(f.slot.x, f.slot.y + 1, f.slot.z), 0.3);
         this.goalPos.lerp(new THREE.Vector3(f.slot.x, f.slot.y + 1.6, f.slot.z + 5), 0.16);
       }
@@ -533,6 +533,7 @@ export class Stage {
     }
 
     // keep the space behind the title clear on the home screen
+    this.world.foregroundClouds.visible = !(this.tall && mode === 'ring');
     this.world.orb.visible = mode !== 'solo' && mode !== 'home';
     for (const w of [...this.world.windmills, ...this.world.islets]) w.visible = mode !== 'home';
     this.world.update(t, dt);
