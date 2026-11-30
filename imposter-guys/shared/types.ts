@@ -12,7 +12,7 @@ export type Phase = 'lobby' | 'reveal' | 'clues' | 'discussion' | 'voting' | 're
 export type Role = 'crew' | 'imposter' | 'spectator';
 
 export interface RoomSettings {
-  /** imposters per game (capped by the server so the crew always outnumbers them) */
+  /** imposters per game (the host's choice; only capped by how many players are in the game) */
   imposters: number;
   /** rounds per game: how many words each player says before the vote */
   clueRounds: number;
@@ -25,9 +25,9 @@ export interface RoomSettings {
 }
 
 export const DEFAULT_SETTINGS: RoomSettings = { imposters: 1, clueRounds: 2, turnSecs: 30, discussSecs: 60, voteSecs: 45, hints: 1 };
-/** The crew must always outnumber the imposters. */
-export const maxImposters = (players: number) => Math.max(1, Math.min(3, Math.floor((players - 1) / 2)));
-export const MIN_PLAYERS = 3;
+/** The host chooses freely; the only cap is the number of players actually in the game. */
+export const maxImposters = (players: number) => Math.max(1, players);
+export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 10;
 export const MAX_ONLINE_PLAYERS = 15;
 export const REVEAL_SECS = 20;

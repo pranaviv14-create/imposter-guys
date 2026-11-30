@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { colorOf, randomLook } from '../../shared/cosmetics';
-import { scoreRound } from '../../shared/scoring';
+import { pickImposters, scoreRound } from '../../shared/scoring';
 import { MAX_PLAYERS, MIN_PLAYERS, type Look, type RoundResult } from '../../shared/types';
 import { cleanText, pickWord, shuffle } from '../../shared/words';
 import { PhasePill, RoleCard } from '../components/game';
@@ -23,7 +23,11 @@ type Step =
   | { k: 'results' };
 interface Round { n: number; word: string; category: string; imposterId: string; order: string[]; votes: Record<string, string>; result: RoundResult | null }
 
-const usedWords = new Set<string>();
+// words already played on this device are remembered, so games don't repeat words between sessions
+const usedWords = new Set<string>((() => { try { return JSON.parse(localStorage.getItem('ig.offline.used') ?? '[]') as string[]; } catch { return []; } })());
+let lastCategory = '';
+const timesImposter: Record<string, number> = {};
+let lastImposter = new Set<string>();
 let uid = 1;
 
 function loadNames(first: string): string[] {
@@ -55,9 +59,15 @@ export function Offline() {
     try { localStorage.setItem('ig.offline.names', JSON.stringify(names)); } catch { /* ignore */ }
     const fixed = players.map((p, i) => ({ ...p, name: names[i] }));
     setPlayers(fixed);
-    const w = pickWord(usedWords);
+    const w = pickWord(usedWords, Math.random, lastCategory);
+    lastCategory = w.category;
+    try { localStorage.setItem('ig.offline.used', JSON.stringify([...usedWords])); } catch { /* private mode */ }
+    // random but fair over time (keyed by name so it survives players being re-added)
+    const [impName] = pickImposters(fixed.map((p) => p.name), 1, timesImposter, lastImposter);
+    timesImposter[impName] = (timesImposter[impName] ?? 0) + 1;
+    lastImposter = new Set([impName]);
     const ord = shuffle(fixed.map((p) => p.id));
-    setRound({ n: ++roundNo.current, word: w.word, category: w.category, imposterId: fixed[Math.floor(Math.random() * fixed.length)].id, order: ord, votes: {}, result: null });
+    setRound({ n: ++roundNo.current, word: w.word, category: w.category, imposterId: fixed.find((p) => p.name === impName)!.id, order: ord, votes: {}, result: null });
     setSeen(false);
     sound.play('start');
     setStep({ k: 'pass', i: 0, next: 'reveal' });

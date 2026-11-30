@@ -48,17 +48,16 @@ test('clue filter', () => {
   assert.ok(!clueGivesAwayWord('cold', 'Ice Cream'));
 });
 
-test('start requires host, 3 players and everyone ready', () => {
+test('start requires host, 2+ players and everyone ready', () => {
   const t = setup(3);
   t.room.handle(t.members[1], { t: 'start' });
   assert.deepEqual(t.errors(1), ['forbidden']);
   t.room.handle(t.members[0], { t: 'start' });
   assert.deepEqual(t.errors(0), ['unready']);
   assert.equal(t.room.phase, 'lobby');
-  const two = setup(2);
-  two.room.handle(two.members[1], { t: 'ready', v: true });
-  two.room.handle(two.members[0], { t: 'start' });
-  assert.deepEqual(two.errors(0), ['few']);
+  const one = setup(1);
+  one.room.handle(one.members[0], { t: 'start' });
+  assert.deepEqual(one.errors(0), ['few']);
 });
 
 test('roles are private: exactly one imposter, who never receives the word', () => {
@@ -248,17 +247,17 @@ test('hints: off, category, or category plus a clue word for the imposter', () =
   }
 });
 
-test('several imposters: none of them gets the word, capped so the crew outnumbers them', () => {
+test('several imposters: none of them gets the word; the host picks how many freely', () => {
   const t = setup(5);
   t.room.handle(t.members[0], { t: 'settings', settings: { imposters: 3, discussSecs: 0 } });
   t.start();
   const views = t.members.map((_, i) => t.state(i));
   const imps = views.filter((v) => v.you.role === 'imposter');
-  assert.equal(imps.length, 2, '5 players allow at most 2 imposters');
+  assert.equal(imps.length, 3, '3 imposters with 5 players, as the host chose');
   for (const v of imps) assert.equal(v.you.word, null);
   playGame(t);
   const r = t.state(0).result!;
-  assert.equal(r.imposterIds.length, 2);
+  assert.equal(r.imposterIds.length, 3);
 });
 
 test('scoring with two imposters', () => {
@@ -289,5 +288,56 @@ test('one word only, and a misheard word can be fixed by its owner', () => {
   if (t.state(fi).you.role === 'crew') {
     t.room.handle(first, { t: 'edit', round: 1, text: t.state(fi).you.word!.replace(/ /g, '') });
     assert.equal(t.room.clues[0].text, 'cold', 'an edit cannot sneak the secret word in');
+  }
+});
+
+test('scoring: imposter wins -> only the imposter scores 2; crew wins -> correct voters score 1', async () => {
+  const { scoreRound } = await import('../shared/scoring.ts');
+  const ids = ['a', 'b', 'c', 'd'];
+  const escaped = scoreRound({ playerIds: ids, imposterIds: ['a'], word: 'w', category: 'c', votes: { b: 'a', c: 'd', d: 'c', a: 'b' } });
+  assert.equal(escaped.caught, false);
+  assert.deepEqual(escaped.deltas, { a: 2, b: 0, c: 0, d: 0 }, 'b voted right but the imposter won, so b gets nothing');
+  const caught = scoreRound({ playerIds: ids, imposterIds: ['a'], word: 'w', category: 'c', votes: { b: 'a', c: 'a', d: 'c', a: 'b' } });
+  assert.equal(caught.caught, true);
+  assert.deepEqual(caught.deltas, { a: 0, b: 1, c: 1, d: 0 });
+});
+
+test('imposter count is the host choice, not limited by player count', async () => {
+  const { maxImposters } = await import('../shared/types.ts');
+  assert.equal(maxImposters(3), 3);
+  assert.equal(maxImposters(4), 4);
+});
+
+test('imposters are random but evened out over many games', async () => {
+  const { pickImposters } = await import('../shared/scoring.ts');
+  const ids = ['a', 'b', 'c', 'd'];
+  const times: Record<string, number> = {};
+  let last = new Set<string>();
+  let repeats = 0;
+  for (let g = 0; g < 400; g++) {
+    const [pick] = pickImposters(ids, 1, times, last);
+    if (last.has(pick)) repeats++;
+    times[pick] = (times[pick] ?? 0) + 1;
+    last = new Set([pick]);
+  }
+  for (const id of ids) assert.ok(times[id] > 80 && times[id] < 120, `${id} was imposter ${times[id]}/400 times`);
+  assert.ok(repeats > 0 && repeats < 80, `same imposter twice in a row ${repeats}/400 times`);
+});
+
+test('words: large list, every word has a hint, no repeats, no category twice in a row', async () => {
+  const { WORD_BANK, WORD_COUNT, hintFor, pickWord } = await import('../shared/words.ts');
+  const all = Object.values(WORD_BANK).flat();
+  assert.ok(WORD_COUNT >= 400, `only ${WORD_COUNT} words`);
+  assert.equal(new Set(all.map((w) => w.toLowerCase())).size, all.length, 'duplicate word');
+  for (const w of all) assert.ok(hintFor(w), `no hint for ${w}`);
+  const used = new Set<string>();
+  const seen = new Set<string>();
+  let lastCat = '';
+  for (let i = 0; i < 300; i++) {
+    const w = pickWord(used, Math.random, lastCat);
+    assert.notEqual(w.category, lastCat);
+    assert.ok(!seen.has(w.word), `repeated ${w.word}`);
+    seen.add(w.word);
+    lastCat = w.category;
   }
 });

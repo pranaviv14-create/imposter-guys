@@ -51,7 +51,7 @@ a { color: inherit; }
   font-size: 13px; font-weight: 900; white-space: nowrap; box-shadow: 0 3px 0 var(--ink);
 }
 .tag .pill::before { content: ''; width: 12px; height: 12px; border-radius: 50%; background: var(--c, var(--pink)); border: 2px solid var(--ink); margin-left: 3px; }
-.tag.glow .pill { background: var(--yellow); animation: bob .5s ease-in-out infinite alternate; }
+.tag.glow .pill { background: var(--yellow); }
 .tag .badge { font-size: 10px; letter-spacing: .06em; padding: 1px 6px; border-radius: 999px; background: var(--yellow); border: 2px solid var(--ink); order: 2; }
 .tag .badge.good { background: var(--mint); }
 .tag .badge.pink { background: var(--pink); color: #fff; }
@@ -459,3 +459,10 @@ input.text.big-word { font-family: var(--display); font-size: 22px; font-weight:
   body:has(.hud) .tag.crowded .pill { width: max-content; max-width: 100%; min-width: 0; padding: 1px 3px; }
   body:has(.hud) .tag.crowded .nm { display: block; min-width: 0; max-width: 100%; line-height: 1.2; }
 }
+
+/* −/+ control for imposters and rounds in the rules sheet */
+.stepper { display: flex; align-items: center; border: 3px solid var(--ink); border-radius: 16px; background: #fff; overflow: hidden; width: max-content; }
+.stepper button { width: 46px; height: 42px; border: 0; background: #e9e1fb; font-family: var(--display); font-size: 24px; color: var(--ink); pointer-events: auto; cursor: pointer; }
+.stepper button:disabled { opacity: .35; cursor: default; }
+.stepper button:active:not(:disabled) { background: var(--yellow); }
+.stepper b { font-family: var(--display); font-weight: 400; font-size: 22px; min-width: 52px; text-align: center; color: var(--ink); }

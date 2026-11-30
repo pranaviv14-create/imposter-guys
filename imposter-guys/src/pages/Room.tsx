@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { colorOf } from '../../shared/cosmetics';
-import { MIN_PLAYERS, REVEAL_SECS, maxImposters, type PublicPlayer, type PublicState } from '../../shared/types';
+import { MAX_ONLINE_PLAYERS, MIN_PLAYERS, REVEAL_SECS, type PublicPlayer, type PublicState } from '../../shared/types';
 import { PhasePill, RoleCard } from '../components/game';
 import { Btn, CamButton, ConnectWait, ColorDot, Icon, SoundButton, Timer, click, useCountdown } from '../components/ui';
 import { sound } from '../lib/audio';
@@ -88,7 +88,12 @@ export function Room({ code }: { code: string }) {
       getStage()?.hop(turn);
       sound.play(turn === s.you.id ? 'turn' : 'clue');
     }
-    if (p.count !== undefined && s.players.length > p.count) sound.play('join');
+    if (p.count !== undefined && s.players.length > p.count) {
+      sound.play('join');
+      const newcomer = s.players[s.players.length - 1];
+      const meActive = s.players.find((x) => x.id === s.you.id)?.active;
+      if (s.phase !== 'lobby' && meActive && newcomer && !newcomer.active) toast(`${newcomer.name} is in the waiting room — they'll join the next game`);
+    }
     prev.current = { phase: s.phase, round: s.round, turn, count: s.players.length };
   }, [s]);
 
@@ -133,7 +138,19 @@ export function Room({ code }: { code: string }) {
     // every word a player has said this game floats over their head, newest last
     const wordsOf = (id: string) => s.clues.filter((c) => c.playerId === id).map((c) => c.text).join(' · ') || null;
     const rowsDrop = s.players.length > 5 ? 0.04 : 0;
-    const actors: ActorSpec[] = s.players.map((p, i) => {
+    // players who joined mid-game wait in the waiting room; they are not part of the game table
+    const meActive = !!s.players.find((p) => p.id === s.you.id)?.active;
+    if (s.phase !== 'lobby' && !s.matchOver && !meActive) {
+      return {
+        mode: 'ring', namesBelow: true, frame: { wide: [0.5, 0.39], tall: [0.5, 0.4] },
+        actors: s.players.filter((p) => !p.active).map((p) => ({
+          id: p.id, look: p.look, name: p.id === s.you.id ? `${p.name} (you)` : p.name, anim: 'idle' as Anim,
+          face: p.id === s.you.id ? (camOn ? 'local' : null) : p.camOn && faces[p.id] ? faces[p.id] : null,
+        })),
+      };
+    }
+    const shown = s.phase === 'lobby' || s.matchOver ? s.players : s.players.filter((p) => p.active);
+    const actors: ActorSpec[] = shown.map((p, i) => {
       const me = p.id === s.you.id;
       let anim: Anim = 'idle';
       let tag: string | undefined;
@@ -221,6 +238,8 @@ export function Room({ code }: { code: string }) {
     voting: [s.you.vote ? 'Vote locked in' : s.you.role === 'spectator' ? 'Voting' : 'Tap a character to vote', `${gameOf} · ${s.players.filter((p) => p.voted).length}/${s.players.filter((p) => p.active && p.connected).length} votes in`],
     results: [final ? 'Final rankings' : s.result?.caught ? 'Imposter caught!' : 'Imposter escaped!', final ? `${s.game} game${s.game === 1 ? '' : 's'} played` : gameOf],
   };
+  const waiting = s.phase !== 'lobby' && !final && !me.active;
+  if (waiting) phaseTitle[s.phase] = ['Waiting room', `${gameOf} in progress · you're in the next one`];
   const total = s.phase === 'reveal' ? REVEAL_SECS : s.phase === 'clues' ? s.settings.turnSecs : s.phase === 'discussion' ? s.settings.discussSecs : s.settings.voteSecs;
 
   return (
@@ -231,7 +250,7 @@ export function Room({ code }: { code: string }) {
           <button className="icon-btn" aria-label="Copy room code" title="Copy code" onClick={() => { click(); void copy(s.code, 'Room code copied!'); }}>{Icon.copy}</button>
           <button className="icon-btn" aria-label="Share invite link" title="Invite" onClick={() => void share()}>{Icon.share}</button>
         </div>
-        <PhasePill title={phaseTitle[s.phase][0]} sub={phaseTitle[s.phase][1]} timer={s.deadline ? <Timer left={left} total={total} /> : undefined} />
+        <PhasePill title={phaseTitle[s.phase][0]} sub={phaseTitle[s.phase][1]} timer={s.deadline && !waiting ? <Timer left={left} total={total} /> : undefined} />
         <div className="hud-actions">
           <button className="icon-btn" aria-label="Chat" aria-pressed={chatOpen} title="Chat" onClick={() => { click(); setChatOpen((v) => !v); }}>{Icon.chat}</button>
           <MicButton />
@@ -244,9 +263,10 @@ export function Room({ code }: { code: string }) {
 
       <div className="dock">
         <div className={`main panel glass col${s.phase === 'results' ? ' tall' : ''}`} data-testid="dock">
+          {waiting && <WaitingRoom s={s} />}
           {s.notice && s.phase === 'lobby' && <div className="chip yellow" style={{ whiteSpace: 'normal', borderRadius: 14 }}>{s.notice}</div>}
           {s.phase === 'lobby' && <LobbyPanel s={s} me={me} isHost={isHost} onMicCheck={() => setMicCheck(true)} onRules={() => setRulesOpen(true)} />}
-          {s.phase === 'reveal' && (
+          {!waiting && s.phase === 'reveal' && (
             <>
               <RoleCard role={s.you.role ?? 'spectator'} word={s.you.word} category={s.category} hint={s.you.hint} onSeen={() => { if (!s.you.acked) net.send({ t: 'ack' }); }} />
               <div className="row">
@@ -255,8 +275,8 @@ export function Room({ code }: { code: string }) {
               </div>
             </>
           )}
-          {s.phase === 'clues' && <CluePanel s={s} name={name} isHost={isHost} />}
-          {s.phase === 'discussion' && (
+          {!waiting && s.phase === 'clues' && <CluePanel s={s} name={name} isHost={isHost} />}
+          {!waiting && s.phase === 'discussion' && (
             <>
               <Recap s={s} name={name} />
               <div className="row wrap">
@@ -266,9 +286,9 @@ export function Room({ code }: { code: string }) {
               </div>
             </>
           )}
-          {s.phase === 'voting' && <VotePanel s={s} />}
-          {s.phase === 'results' && s.result && <ResultsPanel s={s} isHost={isHost} name={name} final={final} onRules={() => setRulesOpen(true)} />}
-          {s.phase !== 'lobby' && s.phase !== 'reveal' && s.phase !== 'results' && s.you.role !== 'spectator' && <Peek s={s} />}
+          {!waiting && s.phase === 'voting' && <VotePanel s={s} />}
+          {!waiting && s.phase === 'results' && s.result && <ResultsPanel s={s} isHost={isHost} name={name} final={final} onRules={() => setRulesOpen(true)} />}
+          {!waiting && s.phase !== 'lobby' && s.phase !== 'reveal' && s.phase !== 'results' && s.you.role !== 'spectator' && <Peek s={s} />}
         </div>
         {(chatOpen || s.phase === 'lobby' || s.phase === 'discussion') && <Chat s={s} open={chatOpen} onClose={() => setChatOpen(false)} />}
       </div>
@@ -372,8 +392,7 @@ const HINT_NAMES = ['Off', 'Category', 'Category + clue'];
 
 function RulesSummary({ s }: { s: PublicState }) {
   const st = s.settings;
-  const cap = maxImposters(Math.max(s.players.filter((p) => p.connected).length, MIN_PLAYERS));
-  const imps = Math.min(st.imposters, cap);
+  const imps = st.imposters;
   return (
     <div className="order" data-testid="rules-summary">
       <span className="chip">{imps} imposter{imps === 1 ? '' : 's'}</span>
@@ -389,11 +408,10 @@ function RulesSummary({ s }: { s: PublicState }) {
 function RulesSheet({ s, isHost, onClose }: { s: PublicState; isHost: boolean; onClose: () => void }) {
   const st = s.settings;
   const canEdit = isHost && (s.phase === 'lobby' || s.phase === 'results');
-  const cap = maxImposters(Math.max(s.players.filter((p) => p.connected).length, MIN_PLAYERS));
   const setting = (k: keyof PublicState['settings'], v: number) => { click(); net.send({ t: 'settings', settings: { [k]: v } }); };
   const rows: [keyof PublicState['settings'], string, string, number[], (v: number) => string][] = [
-    ['imposters', 'Imposters per game', 'How many players get no secret word.', [1, 2, 3], (v) => String(v)],
-    ['clueRounds', 'Rounds per game', 'A round = everyone says ONE word, in turn. 2 rounds = 2 words each.', [1, 2, 3, 4, 5], (v) => String(v)],
+    ['imposters', 'Imposters per game', 'How many players get no secret word. Your choice — if you pick as many as there are players, everyone is an imposter.', [], (v) => String(v)],
+    ['clueRounds', 'Rounds per game', 'A round = everyone says ONE word, in turn. 2 rounds = 2 words each.', [], (v) => String(v)],
     ['turnSecs', 'Time to say a word', 'How long each player has on their turn.', [15, 20, 30, 45, 60], (v) => `${v}s`],
     ['discussSecs', 'Talk time before the vote', 'Everyone can speak (mic) or chat to work out who the imposter is.', [0, 30, 60, 120], (v) => (v ? `${v}s` : 'Off')],
     ['voteSecs', 'Vote timer', 'Time to tap the Guy you suspect.', [30, 45, 60], (v) => `${v}s`],
@@ -409,13 +427,35 @@ function RulesSheet({ s, isHost, onClose }: { s: PublicState; isHost: boolean; o
       </div>
       {rows.map(([k, label, help, opts, fmt]) => (
         <label key={k} className="field rule">{label}
-          <div className="tabs">{opts.map((o) => <button key={o} type="button" data-set={`${k}-${o}`} className={st[k] === o ? 'on' : ''} disabled={!canEdit || (k === 'imposters' && o > cap)} onClick={() => setting(k, o)}>{fmt(o)}</button>)}</div>
-          <small>{help}{k === 'imposters' && cap < 3 ? ` (${cap === 1 ? '2 need 5+ players' : '3 need 7+ players'})` : ''}</small>
+          {k === 'imposters' || k === 'clueRounds'
+            ? (
+              // free choice: any number of imposters (up to the players in the game) and up to 10 rounds
+              <div className="stepper" data-testid={`step-${k}`}>
+                <button type="button" aria-label={`Fewer ${label.toLowerCase()}`} data-set={`${k}-down`} disabled={!canEdit || st[k] <= 1} onClick={() => setting(k, st[k] - 1)}>−</button>
+                <b>{st[k]}</b>
+                <button type="button" aria-label={`More ${label.toLowerCase()}`} data-set={`${k}-up`} disabled={!canEdit || st[k] >= (k === 'imposters' ? MAX_ONLINE_PLAYERS : 10)} onClick={() => setting(k, st[k] + 1)}>+</button>
+              </div>
+            )
+            : <div className="tabs">{opts.map((o) => <button key={o} type="button" data-set={`${k}-${o}`} className={st[k] === o ? 'on' : ''} disabled={!canEdit} onClick={() => setting(k, o)}>{fmt(o)}</button>)}</div>}
+          <small>{help}</small>
         </label>
       ))}
       {!canEdit && <p className="muted">{isHost ? 'You can change the rules between games.' : 'Only the host can change these.'}</p>}
       <Btn color="pink" block onClick={onClose}>Done</Btn>
     </Modal>
+  );
+}
+
+/** Shown to someone who joined while a game was running. */
+function WaitingRoom({ s }: { s: PublicState }) {
+  const playing = s.players.filter((p) => p.active).length;
+  const waitingNames = s.players.filter((p) => !p.active).map((p) => p.name);
+  return (
+    <div className="col center" data-testid="waiting-room" style={{ gap: 8 }}>
+      <h3>You're in the waiting room</h3>
+      <p className="muted">{playing} players are in the middle of a game. You'll join automatically when the next game starts.</p>
+      {waitingNames.length > 1 && <div className="row wrap" style={{ justifyContent: 'center', gap: 6 }}>{waitingNames.map((n) => <span key={n} className="chip">{n}</span>)}</div>}
+    </div>
   );
 }
 
@@ -613,7 +653,8 @@ function Peek({ s }: { s: PublicState }) {
 
 function ResultsPanel({ s, isHost, name, final, onRules }: { s: PublicState; isHost: boolean; name: (id: string) => string; final: boolean; onRules: () => void }) {
   const r = s.result!;
-  const board = [...s.players].sort((a, b) => b.score - a.score);
+  // the final ranking includes everyone; a single game's results only the players who played it
+  const board = (final ? [...s.players] : s.players.filter((p) => p.active)).sort((a, b) => b.score - a.score);
   const many = r.imposterIds.length > 1;
   const champs = board.filter((p) => p.score === board[0].score);
   return (

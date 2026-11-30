@@ -42,3 +42,29 @@ export function scoreRound(input: {
   }
   return { imposterIds, caughtIds, imposterId: imposterIds[0] ?? '', word, category, votes, tally, caught, winner: caught ? 'crew' : 'imposter', deltas };
 }
+
+/**
+ * Chooses this game's imposters at random, but evened out over time: players who have been
+ * imposter more often, and last game's imposters, are less likely (never impossible) to be picked.
+ * Keeping everyone possible matters: a hard "never the same person twice" rule would let
+ * crewmates in small groups work out who the imposter must be.
+ */
+export function pickImposters(
+  playerIds: string[],
+  count: number,
+  timesImposter: Record<string, number>,
+  lastImposters: Set<string>,
+  rand: () => number = Math.random,
+): string[] {
+  const n = Math.max(1, Math.min(count, playerIds.length));
+  const left = playerIds.slice();
+  const chosen: string[] = [];
+  while (chosen.length < n && left.length) {
+    const weights = left.map((id) => (1 / (1 + (timesImposter[id] ?? 0))) * (lastImposters.has(id) ? 0.5 : 1));
+    let x = rand() * weights.reduce((a, b) => a + b, 0);
+    let i = 0;
+    while (i < left.length - 1 && (x -= weights[i]) > 0) i++;
+    chosen.push(left.splice(i, 1)[0]);
+  }
+  return chosen;
+}

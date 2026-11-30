@@ -1,5 +1,5 @@
 import { sanitizeLook } from '../shared/cosmetics.ts';
-import { scoreRound } from '../shared/scoring.ts';
+import { pickImposters, scoreRound } from '../shared/scoring.ts';
 import {
   DEFAULT_SETTINGS, MAX_ONLINE_PLAYERS, MIN_PLAYERS, REVEAL_SECS, maxImposters,
   type ChatLine, type ClientMsg, type Clue, type Look, type Phase, type PublicState, type RoomSettings, type RoundResult, type ServerMsg,
@@ -74,6 +74,9 @@ export class Room {
   notice: string | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private used = new Set<string>();
+  private lastCategory = '';
+  /** how often each player has been imposter in this room (keeps the random choice fair over time) */
+  private timesImposter: Record<string, number> = {};
   private chatId = 1;
   private closed = false;
 
@@ -199,8 +202,8 @@ export class Room {
       case 'settings':
         if (!isHost || (this.phase !== 'lobby' && this.phase !== 'results')) return this.err(m, 'forbidden', 'Only the host can change the rules, between games.');
         this.settings = {
-          imposters: clampInt(msg.settings?.imposters, 1, 3, this.settings.imposters),
-          clueRounds: clampInt(msg.settings?.clueRounds, 1, 5, this.settings.clueRounds),
+          imposters: clampInt(msg.settings?.imposters, 1, MAX_ONLINE_PLAYERS, this.settings.imposters),
+          clueRounds: clampInt(msg.settings?.clueRounds, 1, 10, this.settings.clueRounds),
           turnSecs: clampInt(msg.settings?.turnSecs, 10, 90, this.settings.turnSecs),
           discussSecs: clampInt(msg.settings?.discussSecs, 0, 300, this.settings.discussSecs),
           voteSecs: clampInt(msg.settings?.voteSecs, 10, 120, this.settings.voteSecs),
@@ -309,13 +312,15 @@ export class Room {
   private startRound() {
     const players = this.members.filter((m) => m.connected);
     for (const m of this.members) m.active = m.connected;
-    const pick = pickWord(this.used);
+    const pick = pickWord(this.used, Math.random, this.lastCategory);
+    this.lastCategory = pick.category;
     this.word = pick.word;
     this.category = pick.category;
     this.hint = hintFor(pick.word);
     this.game++;
     const count = Math.min(this.settings.imposters, maxImposters(players.length));
-    this.imposters = new Set(shuffle(players.map((p) => p.id)).slice(0, count));
+    this.imposters = new Set(pickImposters(players.map((p) => p.id), count, this.timesImposter, this.imposters));
+    for (const id of this.imposters) this.timesImposter[id] = (this.timesImposter[id] ?? 0) + 1;
     // keep the circle stable across games; newcomers sit down at the end of it
     const here = new Set(players.map((p) => p.id));
     this.seats = [...this.seats.filter((id) => here.has(id)), ...players.map((p) => p.id).filter((id) => !this.seats.includes(id))];

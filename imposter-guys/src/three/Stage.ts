@@ -495,7 +495,8 @@ export class Stage {
       this.goalPos.set(Math.sin(a) * 13, 5.2, Math.cos(a) * 13 + 1);
       this.goalTarget.set(0, 1.4, -0.5);
     }
-    const sway = settingsStore.get().reducedMotion ? 0 : 1;
+    // gentle drifting camera on the menus only; in a game the view holds still so name tags don't wobble
+    const sway = settingsStore.get().reducedMotion || mode === 'ring' ? 0 : 1;
     this.camPos.lerp(this.goalPos, damp(2.6, dt));
     this.camTarget.lerp(this.goalTarget, damp(3.2, dt));
     this.camera.position.copy(this.camPos);

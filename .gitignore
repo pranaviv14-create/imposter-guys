@@ -1,0 +1,7 @@
+# installed packages and build output are recreated by `npm install` / `npm run build`
+node_modules/
+dist/
+dist-server/
+data/
+**/tests/out/
+*.zip
