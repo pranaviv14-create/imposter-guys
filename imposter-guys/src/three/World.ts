@@ -231,7 +231,8 @@ export class World {
       const ang = (i / 16) * Math.PI * 2 + i * 0.37;
       const rad = 22 + (i % 5) * 7;
       const y = i % 4 === 0 ? -6 - (i % 3) * 2 : 3 + (i % 6) * 2.6;
-      cl.position.set(Math.sin(ang) * rad, y, Math.cos(ang) * rad - 10);
+      // every cloud floats behind the island, so none can drift across the players
+      cl.position.set(Math.sin(ang) * rad, y, -Math.abs(Math.cos(ang)) * rad - 14);
       cl.scale.setScalar(1.1 + (i % 4) * 0.5);
       (cl.position.z + cl.scale.z * 2 > -5 ? this.foregroundClouds : G).add(cl);
       const speed = 0.25 + (i % 3) * 0.12;

@@ -265,7 +265,7 @@ export class Stage {
         out.push({ x, y: 0.22, z, yaw: Math.atan2(-x * 0.55, 6 - z), scale: 1 });
       }
     } else {
-      const perRow = Math.min(5, n);
+      const perRow = this.perRow(n);
       const rows = Math.ceil(n / perRow);
       for (let i = 0; i < n; i++) {
         const row = Math.floor(i / perRow);
@@ -277,6 +277,12 @@ export class Stage {
       }
     }
     return out;
+  }
+
+  /** How many Guys stand side by side. Phones use two rows from 4 players up, so the group fills the screen instead of a thin strip. */
+  private perRow(n: number) {
+    if (!this.tall) return Math.min(5, n);
+    return n <= 3 ? n : n <= 8 ? Math.ceil(n / 2) : 5;
   }
 
   private setCameraGoal() {
@@ -302,7 +308,7 @@ export class Stage {
       for (const a of this.actors.values()) { halfW = Math.max(halfW, Math.abs(a.slot.x) + 0.85); top = Math.max(top, a.slot.y + 2.3); zBack = Math.min(zBack, a.slot.z); }
       const n = this.actors.size;
       // phones stack big groups in rows: step back a little per extra row so every head and name stays in view
-      const rows = Math.ceil(n / 5);
+      const rows = Math.ceil(n / this.perRow(n));
       const d = Math.max(top / (2 * TAN * 0.55), fit(halfW, this.tall ? 7.8 : 5.6 + 0.42 * n)) * zoom * (1 + 0.12 * (rows - 1));
       this.goalPos.set(0, 2.9 + top * 0.25, d + 1.2);
       this.goalTarget.set(0, top * 0.42, zBack * 0.35);

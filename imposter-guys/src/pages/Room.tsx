@@ -111,7 +111,8 @@ export function Room({ code }: { code: string }) {
   }, [resultKey]);
 
   const [stageBox, setStageBox] = useState<{top: number; bottom: number}>();
-  const hasRows = (s?.players.length ?? 0) > 5 && !s?.matchOver;
+  // big rooms (and phones from 4 players) stand in rows framed inside the free play area
+  const hasRows = (s?.players.length ?? 0) > 3 && !s?.matchOver;
   useEffect(() => {
     if (!hasRows) return;
     const hud = document.querySelector('.hud');
@@ -178,7 +179,7 @@ export function Room({ code }: { code: string }) {
       const stream = faces[p.id];
       return {
         rank: s.matchOver ? rank : undefined, id: p.id, look: p.look, name: me ? `${p.name} (you)` : p.name, tag, tagKind, anim,
-        bubble: s.phase === 'clues' || s.phase === 'discussion' || s.phase === 'voting' ? wordsOf(p.id) : s.phase === 'results' ? `#${rank} · ${p.score} pts` : null,
+        bubble: s.phase === 'clues' || s.phase === 'discussion' || s.phase === 'voting' ? wordsOf(p.id) : s.phase === 'results' && rank <= 3 ? `#${rank}\u00a0·\u00a0${p.score}\u00a0pts` : null,
         face: me ? (camOn ? 'local' : null) : p.camOn && stream ? stream : null,
         dim: !p.connected, glow: s.matchOver ? rank === 1 : p.id === turnId || (s.phase === 'results' && !!r?.imposterIds.includes(p.id)),
         faceTo: !s.matchOver && s.phase === 'results' && pointing && r ? r.votes[p.id] ?? null : null,
@@ -676,12 +677,14 @@ function ResultsPanel({ s, isHost, name, final, onRules }: { s: PublicState; isH
       </div>}
       <h3 className="center">{final ? 'Final rankings' : 'Rankings so far'}</h3>
       <div className="list" aria-label="Scoreboard">
-        {board.map((p) => (
+        {/* only the top 5 (and your own place, if you're further down) */}
+        {board.filter((p, i) => i < 5 || p.id === s.you.id).map((p) => (
           <div className="li" key={p.id} style={{ padding: '5px 12px' }}>
             <span className={`rank r${board.findIndex((other) => other.score === p.score) + 1}`} style={{ width: 28, height: 28, fontSize: 14 }}>{board.findIndex((other) => other.score === p.score) + 1}</span><ColorDot hex={colorOf(p.look.color).hex} />
             <span className="grow">{p.name}</span>{!final && (r.deltas[p.id] ?? 0) > 0 && <span className="delta">+{r.deltas[p.id]}</span>}<span className="pts">{p.score}</span>
           </div>
         ))}
+        {board.length > 5 && <p className="muted center" style={{ fontSize: 13 }}>+{board.length - 5 - (board.findIndex((p) => p.id === s.you.id) >= 5 ? 1 : 0)} more players</p>}
       </div>
       {isHost ? (
         <div className="row wrap end-row">

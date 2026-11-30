@@ -199,7 +199,8 @@ export function makeFaceMaterial(): FaceMaterial {
             fc = texture2D(map, vec2(clamp(fuv.x, 0.01, 0.99) * 0.5, fuv.y)).rgb;
             // the matte travels through the video codec as luma; undo the sRGB decode
             fm = pow(texture2D(map, vec2(0.5 + clamp(fuv.x, 0.01, 0.99) * 0.5, fuv.y)).g, 1.0 / 2.2);
-            fm = smoothstep(0.08, 0.92, fm);
+            // a firm edge: video compression softens the matte, which let the white suit show through the face
+            fm = smoothstep(0.18, 0.55, fm);
             // gentle grade so webcam footage sits in the candy-coloured world
             float l = dot(fc, vec3(0.299, 0.587, 0.114));
             fc = mix(vec3(l), fc, 1.12) * 1.04;
