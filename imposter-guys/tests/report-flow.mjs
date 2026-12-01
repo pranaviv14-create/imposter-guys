@@ -2,7 +2,12 @@
 //   BASE      a normal server   -> the report is confirmed only after it is saved
 //   FAIL_BASE a server whose report storage fails (e.g. DATA_DIR pointing at a file)
 //             -> an error with Retry, the chosen reason is kept, no success shown
-//   REPORTS_FILE  the report file of the BASE server (to count saved lines)
+//   REPORTS_FILE  the report file of the BASE server (to count saved lines), or
+//   REPORTS_ADMIN_TOKEN  count this run's saved reports through BASE/api/reports instead (any store,
+//                 also staging). Only counts are printed, never report contents.
+//   STORAGE_DOWN_CMD / STORAGE_UP_CMD  shell commands that break and restore BASE's report storage
+//                 (e.g. rename the reports table). With them, the failure test runs on BASE and also
+//                 checks that Retry succeeds once storage is back.
 // Also covers: reason buttons disabled while disconnected, and a lost acknowledgment
 // (the confirmation is dropped in transit): the screen stops waiting, Retry reuses the same
 // request id, and the server confirms without saving a second copy.
@@ -18,7 +23,19 @@ const log = (...a) => console.log('•', ...a);
 const closeAll = async () => { for (const c of browser.contexts()) await c.close(); };
 
 import { readFileSync, existsSync } from 'node:fs';
-const savedLines = () => (process.env.REPORTS_FILE && existsSync(process.env.REPORTS_FILE) ? readFileSync(process.env.REPORTS_FILE, 'utf8').split('\n').filter(Boolean).length : null);
+import { execSync } from 'node:child_process';
+/** this run's reporter name: unique, so counts only include this run's reports */
+const RUN = Math.random().toString(36).slice(2, 6).toUpperCase();
+const REPORTER = `Test Rep ${RUN}`;
+async function savedLines() {
+  if (process.env.REPORTS_ADMIN_TOKEN) {
+    const r = await fetch(`${BASE}/api/reports`, { headers: { authorization: `Bearer ${process.env.REPORTS_ADMIN_TOKEN}` } });
+    if (!r.ok) throw new Error(`reports API answered ${r.status}`);
+    return (await r.json()).reports.filter((x) => x.reporter?.name === REPORTER).length;
+  }
+  return process.env.REPORTS_FILE && existsSync(process.env.REPORTS_FILE) ? readFileSync(process.env.REPORTS_FILE, 'utf8').split('\n').filter(Boolean).filter((l) => l.includes(REPORTER)).length : null;
+}
+const run = (cmd) => execSync(cmd, { stdio: 'ignore' });
 
 async function player(base, name, code, { dropFirstReportAck = false, controllable = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1000, height: 720 } });
@@ -52,7 +69,7 @@ async function player(base, name, code, { dropFirstReportAck = false, controllab
 }
 
 async function openReport(base, opts) {
-  const a = await player(base, 'Reporter', undefined, opts);
+  const a = await player(base, REPORTER, undefined, opts);
   const code = await a.textContent('[data-testid=room-code]');
   await player(base, 'Target', code);
   await a.waitForFunction(() => [...window.__stage.actors.values()].some((x) => /Target/.test(x.spec.name ?? '')));
@@ -64,7 +81,26 @@ async function openReport(base, opts) {
 
 const status = (p) => p.locator('[data-testid=report-status]').innerText();
 
-if (FAIL_BASE) {
+if (process.env.STORAGE_DOWN_CMD && process.env.STORAGE_UP_CMD) {
+  // controlled storage failure on BASE, then recovery
+  const before = await savedLines();
+  run(process.env.STORAGE_DOWN_CMD);
+  let a;
+  try {
+    a = await openReport(BASE);
+    await a.waitForSelector('#retry-report');
+    assert.match(await status(a), /couldn't be sent.*Harassment/i, 'retryable error, reason kept');
+    assert.ok(!/Thanks/.test(await a.innerText('body')), 'no success message anywhere');
+  } finally {
+    run(process.env.STORAGE_UP_CMD);
+  }
+  if (before !== null) assert.equal(await savedLines(), before, 'nothing saved while storage was down');
+  await a.click('#retry-report');
+  await a.waitForFunction(() => /Thanks/.test(document.querySelector('[data-testid=report-status]')?.textContent ?? ''));
+  if (before !== null) assert.equal(await savedLines(), before + 1, 'saved once after recovery');
+  log('storage failure: retryable error with the reason kept; Retry succeeded once storage was back, saved once');
+  await closeAll();
+} else if (FAIL_BASE) {
   const a = await openReport(FAIL_BASE);
   await a.waitForSelector('#retry-report');
   const text = await status(a);
@@ -89,14 +125,14 @@ log('while disconnected the report buttons are disabled; they come back with the
 await closeAll();
 
 // lost acknowledgment after a successful write
-const before = savedLines();
+const before = await savedLines();
 const lost = await openReport(BASE, { dropFirstReportAck: true });
 await lost.waitForSelector('#retry-report', { timeout: 30_000 }); // stops waiting after 15 s
 assert.match(await status(lost), /No answer.*Harassment/i, 'reason kept');
-if (before !== null) assert.equal(savedLines(), before + 1, 'the first send was saved');
+if (before !== null) assert.equal(await savedLines(), before + 1, 'the first send was saved');
 await lost.click('#retry-report');
 await lost.waitForFunction(() => /Thanks/.test(document.querySelector('[data-testid=report-status]')?.textContent ?? ''));
-if (before !== null) assert.equal(savedLines(), before + 1, 'the retry did not save a second copy');
+if (before !== null) assert.equal(await savedLines(), before + 1, 'the retry did not save a second copy (exactly one record)');
 log('lost acknowledgment: screen offered Retry, Retry was confirmed, the report was saved once');
 await closeAll();
 

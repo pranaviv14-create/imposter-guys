@@ -50,6 +50,12 @@ export interface ServerConfig {
   leaderboardEnabled: boolean;
   reports: { retentionDays: number; adminToken: string };
   metricsToken: string;
+  /** PostgreSQL for durable reports; empty = the local file store */
+  databaseUrl: string;
+  /** 'require' (TLS, no certificate check), 'verify' (TLS + certificate check) or '' (as the URL says) */
+  databaseSsl: string;
+  /** the deployed git revision, shown in /api/health so staging and production can be told apart */
+  release: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
@@ -87,5 +93,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     leaderboardEnabled: flag(env.LEADERBOARD_ENABLED),
     reports: { retentionDays: num(env.REPORT_RETENTION_DAYS, 30), adminToken: env.REPORTS_ADMIN_TOKEN ?? '' },
     metricsToken: env.METRICS_TOKEN ?? '',
+    databaseUrl: env.DATABASE_URL ?? '',
+    databaseSsl: env.DATABASE_SSL ?? '',
+    // Render sets RENDER_GIT_COMMIT on every deploy
+    release: (env.RELEASE ?? env.RENDER_GIT_COMMIT ?? '').slice(0, 12),
   };
 }

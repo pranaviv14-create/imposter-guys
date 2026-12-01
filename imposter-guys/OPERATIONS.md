@@ -18,6 +18,7 @@ or by hand with Root Directory `imposter-guys`. Then set, under Environment:
 | `TRUST_PROXY_HOPS` | `1` |
 | `LEADERBOARD_ENABLED` | `0` |
 | `REPORTS_ADMIN_TOKEN` | a long random string (to read reports) |
+| `DATABASE_URL` | the staging Postgres connection string (its **own** database, never production's). Internal address on the same host network, or add `?sslmode=require` |
 | `TURN_SECRET`, `TURN_URLS` | optional, from your TURN provider |
 
 Check it: `https://YOUR-STAGING-SERVER/api/health` must return `{"ok":true,"service":"imposter-guys",...}`.
@@ -62,7 +63,10 @@ Every setting is an environment variable with a safe default (`server/config.ts`
 | `REPORTS_ADMIN_TOKEN` | — | Enables `GET /api/reports` for moderators |
 | `REPORT_RETENTION_DAYS` | `30` | Reports older than this are deleted |
 | `METRICS_TOKEN` | — | Enables `GET /api/metrics` (capacity tests) |
-| `DATA_DIR` | `data` | Where reports (and the opt-in leaderboard) are written |
+| `DATABASE_URL` | — | PostgreSQL for durable reports. Unset = the local file store (development only). The server applies pending migrations on start. |
+| `DATABASE_SSL` | *(as the URL says)* | `require` = TLS without certificate check, `verify` = TLS with check |
+| `RELEASE` | `RENDER_GIT_COMMIT` | Revision shown in `/api/health` (`release`), so staging and production builds can be compared |
+| `DATA_DIR` | `data` | Where the local report file (and the opt-in leaderboard) are written |
 
 Several people sharing one home or school network share one address, so keep the per-address
 limits generous. The defaults allow a full 15-player room on one Wi-Fi with room to spare.
@@ -93,60 +97,107 @@ able to act on reports.
 
 ### Where reports go and what is kept
 
-Reports are appended to `DATA_DIR/reports.jsonl`, one JSON object per line:
+With `DATABASE_URL` set, reports go to the `reports` table in PostgreSQL
+(`migrations/001_reports.sql`). Without it they go to `DATA_DIR/reports.jsonl`, which is for local
+development only: free hosts wipe it on every redeploy or restart. `/api/health` says which one is
+in use (`"reportStore": "postgres"` or `"file"`).
 
-- time, room code
-- reporter and reported player: in-room id and display name
+Each report keeps:
+
+- time, room code, and a room instance id (room codes are reused; the instance id is not)
+- reporter and reported player: in-room seat id and display name
 - reason, optional short note (up to 200 characters)
 - the reported player's last 5 chat lines, as context
+- the submission's request id, and the review fields (status, owner, time, note)
 
 Not kept: IP addresses, session tokens, device secrets, audio, video, the secret word.
-Lines older than `REPORT_RETENTION_DAYS` (default 30) are deleted on startup and daily.
+Reports older than `REPORT_RETENTION_DAYS` (default 30) are deleted when the server starts and
+once a day.
 
-**Reviewing:** set `REPORTS_ADMIN_TOKEN` on the server, then:
+**One row per submission.** The database enforces `UNIQUE (room_instance, reporter_seat,
+request_id)`. A retry of a report that was already saved (for example because the confirmation
+was lost on the way to the player) lands on the existing row: the player gets the success answer
+again, no second row is written and no extra quota is used.
 
-```bash
-curl -H "Authorization: Bearer $REPORTS_ADMIN_TOKEN" https://YOUR-SERVER/api/reports
-```
+### Database setup and migrations
 
-Without the token the endpoint does not exist (404).
+The schema lives in `migrations/NNN_name.sql`, applied in order and recorded in
+`schema_migrations`. Applying them is repeatable: already applied files are skipped, and a lock
+stops two servers from migrating at once.
+
+- The server applies pending migrations on start when `DATABASE_URL` is set, and refuses to start if
+  a migration fails (rather than silently losing reports).
+- By hand: `DATABASE_URL=... npm run db -- migrate` (after `npm run build`), or
+  `DATABASE_URL=... npx tsx server/db-cli.ts migrate` in a development checkout.
+
+### Reviewing reports
+
+Review owner: **MODERATOR_NAME (to be named)**. They check open reports at least once a day.
+
+1. **Read open reports.** With database access:
+   ```bash
+   DATABASE_URL=... npm run db -- list
+   ```
+   or over HTTP with the moderator token (without the token the endpoint answers 404):
+   ```bash
+   curl -H "Authorization: Bearer $REPORTS_ADMIN_TOKEN" https://YOUR-SERVER/api/reports
+   ```
+2. **Take one.** Assigning sets the owner and moves the report from `open` to `in_review`:
+   ```bash
+   npm run db -- assign <id> "MODERATOR_NAME"
+   ```
+3. **Close it** as `actioned` (you did something: warned, removed, escalated) or `dismissed`,
+   with a short note (up to 500 characters, no personal data):
+   ```bash
+   npm run db -- close <id> actioned "removed offensive name"
+   ```
+4. **Expired records** are deleted automatically after `REPORT_RETENTION_DAYS`. To delete them now:
+   ```bash
+   npm run db -- prune
+   ```
+   Retention applies to every report, whatever its review status, so act on reports within the window.
+
+Keep the moderator token and database credentials in the host's secret settings, never in chat,
+tickets or logs. Keep report contents out of test logs: the tests and `tests/report-flow.mjs` only
+print counts.
 
 **A report is confirmed only after it is saved.** The player sees "Thanks, your report was sent"
 only once the store has confirmed the write. If saving fails they get "couldn't be sent" with a
 Retry button, and their chosen reason stays selected. A failed attempt does not count towards
 the 5 reports per player per room. Each player gets at most 10 attempts per room, saved or not,
-so repeated failures can't hammer storage.
+so repeated failures can't hammer storage. A database that can't be reached fails the write
+within about 5 seconds.
 
 **Each report submission has a request id**, which a retry reuses, and the server echoes it in
 its answer. Within a live room:
 - If the report was already saved, a retry gets the saved answer again: nothing is written and no quota is used.
 - If it is still being written, a retry starts no second write.
-- If the write failed, retrying writes again, within the attempt limit.
+- If the write failed, retrying writes again, within the attempt limit. If the "failed" write had in
+  fact reached the database, the unique constraint turns the retry into an acknowledgment.
 
 The server remembers the last 20 ids per player, for as long as the room exists. In the
 browser, the reason buttons are disabled while the connection is down. If the connection
 drops before an answer arrives, or no answer comes within 15 seconds, the card keeps the
 chosen reason and offers Retry once the connection is back. If the reported player has left,
-the answer says so and the card stops waiting. The store sits behind a small interface
-(`ReportStore` in `server/reports.ts`), so a durable service can replace the file without
-touching the game.
+the answer says so and the card stops waiting.
 
-**Testing the report flow in a browser:** start a normal server and one whose report storage
-fails, then run the test:
+**Tests.** `npm test` includes `tests/reports-pg.test.ts` (migration, save, duplicate retry, lost
+acknowledgment, storage failure and recovery, retention, authenticated retrieval, restart). It
+starts a private PostgreSQL with `embedded-postgres`, or uses `TEST_DATABASE_URL` (a throwaway
+database: its tables are dropped).
+
+**Testing the report flow in a browser** (any server, including staging). The test uses unique
+reporter names and prints only counts:
 
 ```bash
-DATA_DIR=/tmp/ig-ok npm start &
-echo x > /tmp/ig-broken; PORT=8794 DATA_DIR=/tmp/ig-broken npm start &
-FAIL_BASE=http://localhost:8794 REPORTS_FILE=/tmp/ig-ok/reports.jsonl node tests/report-flow.mjs
+# local, Postgres-backed server
+BASE=http://localhost:8787 REPORTS_ADMIN_TOKEN=... \
+STORAGE_DOWN_CMD="...rename the reports table..." STORAGE_UP_CMD="...rename it back..." \
+node tests/report-flow.mjs
 ```
 
-The file store is for local use and staging only. **Before public rooms open you need:**
-1. Durable report storage: a database or a moderation service. Free hosts wipe the file on every redeploy or restart.
-2. A moderator review process: who reads reports, how often, and what actions they take (warn, remove, ban).
-
-No storage service is configured in this repository. On a free host the file is lost when the
-service is redeployed or restarted. Before public rooms, send reports to durable storage or
-forward them to a moderation inbox.
+Without `STORAGE_DOWN_CMD`/`STORAGE_UP_CMD` it can instead use a second server whose storage
+always fails (`FAIL_BASE`), as before.
 
 ### Camera and microphone
 
@@ -233,7 +284,7 @@ LiveKit or mediasoup) instead of the mesh, or a lower camera limit per room.
 
 ## Before public rooms (open launch blockers)
 
-- Durable storage for reports, and later rankings; a moderation inbox and someone to review it.
+- Durable report storage is built (PostgreSQL); it still needs a production database, a named review owner, and the staging verification below. Rankings still need their own storage.
 - Some form of identity (sign-in) if bans or rankings must hold across rooms.
 - TURN in production, and the 15-player real-device test above.
 - A capacity run on staging at 100–1,000 players, and room routing if a single process falls short.

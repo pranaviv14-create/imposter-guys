@@ -37,6 +37,10 @@ services:
       # Optional: lets moderators read reports at /api/reports (Authorization: Bearer <token>).
       - key: REPORTS_ADMIN_TOKEN
         sync: false
+      # Durable reports: a PostgreSQL connection string (its own database per environment).
+      # Unset = local file store, which is wiped on every redeploy. Migrations run on start.
+      - key: DATABASE_URL
+        sync: false
       # Optional: enables /api/metrics for staging capacity tests.
       - key: METRICS_TOKEN
         sync: false

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { sanitizeLook } from '../shared/cosmetics.ts';
 import { pickImposters, scoreRound } from '../shared/scoring.ts';
 import {
@@ -37,7 +38,7 @@ export interface RoomHooks {
   /** multiplies every phase timer (used by slow automated test machines) */
   timeScale?: number;
   /** a player reported another one (see server/reports.ts) */
-  onReport?: (room: Room, report: { reporter: Member; target: Member; reason: string; details: string; recentChat: string[] }) => { ok: boolean } | Promise<{ ok: boolean }>;
+  onReport?: (room: Room, report: { reporter: Member; target: Member; reason: string; details: string; recentChat: string[]; requestId: string }) => { ok: boolean } | Promise<{ ok: boolean }>;
 }
 
 /** WebSocket close codes the client understands. */
@@ -101,6 +102,9 @@ export class Room {
    * write is running starts no second write. Bounded: the newest REPORT_IDS_KEPT ids per player.
    */
   private reportReqs = new Map<string, Map<string, { state: 'saving' | 'saved' | 'failed'; target: string; targetName: string; reason: string }>>();
+
+  /** unique for every room ever created (codes are reused): reports are keyed by it */
+  readonly instance = randomUUID();
 
   constructor(public code: string, private hooks: RoomHooks) {}
 
@@ -379,7 +383,7 @@ export class Room {
     let saved = false;
     try {
       const recentChat = this.chat.filter((c) => c.from === target.id).slice(-5).map((c) => c.text);
-      saved = (await this.hooks.onReport(this, { reporter: m, target, reason, details: cleanText(details, 200), recentChat })).ok;
+      saved = (await this.hooks.onReport(this, { reporter: m, target, reason, details: cleanText(details, 200), recentChat, requestId: rid })).ok;
     } catch {
       saved = false;
     } finally {

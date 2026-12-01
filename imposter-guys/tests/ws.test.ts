@@ -347,11 +347,17 @@ test('file store: a failed write returns ok:false and nothing is claimed as save
   const dir = mkdtempSync(join(tmpdir(), 'ig-fs-'));
   writeFileSync(join(dir, 'not-a-dir'), 'x');
   const broken = new Reports(join(dir, 'not-a-dir', 'reports.jsonl'), 30); // parent is a file: every write fails
-  const rec = { at: new Date().toISOString(), room: 'ABCDE', reporter: { id: 'p1', name: 'A' }, target: { id: 'p2', name: 'B' }, reason: 'spam', details: '', recentChat: [] };
+  const rec = { at: new Date().toISOString(), room: 'ABCDE', roomInstance: 'inst-1', requestId: 'rid-1', reporter: { id: 'p1', name: 'A' }, target: { id: 'p2', name: 'B' }, reason: 'spam', details: '', recentChat: [] };
   assert.deepEqual(broken.add(rec), { ok: false, error: 'storage' });
   const good = new Reports(join(dir, 'ok', 'reports.jsonl'), 30);
   assert.deepEqual(good.add(rec), { ok: true });
   assert.equal(good.list().length, 1);
+  // the same submission again (also after a restart, read back from the file) writes nothing
+  assert.deepEqual(good.add(rec), { ok: true, duplicate: true });
+  const reopened = new Reports(join(dir, 'ok', 'reports.jsonl'), 30);
+  assert.deepEqual(reopened.add(rec), { ok: true, duplicate: true });
+  assert.equal(reopened.list().length, 1);
+  for (const s of [broken, good, reopened]) s.close();
 });
 
 /** A report store whose writes take `ms` and can be told to fail. */

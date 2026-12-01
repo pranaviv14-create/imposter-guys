@@ -36,7 +36,7 @@ export interface GameServer {
  * The whole game server: static site + JSON API + WebSocket game protocol.
  * `server/index.ts` starts it; the integration tests start their own instances.
  */
-/** `reportStore` replaces the file store (a durable service, or a failing store in tests). */
+/** `reportStore` replaces the file store: PostgreSQL (server/index.ts sets it up when DATABASE_URL is set), or a test store. */
 export function createGameServer(config: ServerConfig = loadConfig(), deps: { reportStore?: ReportStore } = {}): GameServer {
   const cfg = config;
   const L = cfg.limits;
@@ -104,7 +104,7 @@ export function createGameServer(config: ServerConfig = loadConfig(), deps: { re
     }
     if (pathname.startsWith('/api/')) {
       res.setHeader('access-control-allow-origin', '*');
-      if (pathname === '/api/health') return json(res, 200, { ok: true, service: SERVICE, rooms: rooms.size });
+      if (pathname === '/api/health') return json(res, 200, { ok: true, service: SERVICE, rooms: rooms.size, reportStore: reports.kind ?? 'custom', release: cfg.release || undefined });
       if (pathname === '/api/leaderboard') {
         return json(res, 200, cfg.leaderboardEnabled ? { enabled: true, rows: leaderboard.top(50) } : { enabled: false, rows: [] });
       }
@@ -236,7 +236,7 @@ export function createGameServer(config: ServerConfig = loadConfig(), deps: { re
               if (cfg.leaderboardEnabled) leaderboard.record(result, members, `${roomSerial.get(x)}:${x.round}`);
             },
             onReport: (x, rep) => reports.add({
-              at: new Date().toISOString(), room: x.code,
+              at: new Date().toISOString(), room: x.code, roomInstance: x.instance, requestId: rep.requestId,
               reporter: { id: rep.reporter.id, name: rep.reporter.name }, target: { id: rep.target.id, name: rep.target.name },
               reason: rep.reason, details: rep.details, recentChat: rep.recentChat,
             }),
@@ -306,7 +306,14 @@ export function createGameServer(config: ServerConfig = loadConfig(), deps: { re
       clearInterval(sweeper);
       loop.disable();
       for (const c of wss.clients) c.terminate();
-      wss.close(() => { http.close(() => { leaderboard.flush(); ok(); }); http.closeAllConnections(); });
+      wss.close(() => {
+        http.close(() => {
+          leaderboard.flush();
+          // a store passed in by the caller is the caller's to close
+          void Promise.resolve(deps.reportStore ? undefined : reports.close?.()).finally(() => ok());
+        });
+        http.closeAllConnections();
+      });
     }),
   };
 }
