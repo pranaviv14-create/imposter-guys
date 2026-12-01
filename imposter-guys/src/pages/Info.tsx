@@ -65,10 +65,12 @@ export function Leaderboard() {
   const [tab, setTab] = useState<'global' | 'local'>('global');
   const [rows, setRows] = useState<LeaderRow[] | null>(null);
   const [err, setErr] = useState(false);
+  // online rankings are switched off on the server until they can be stored durably and fairly
+  const [enabled, setEnabled] = useState(true);
   const load = () => {
     setRows(null);
     setErr(false);
-    fetch(apiUrl('/api/leaderboard')).then((r) => { if (!r.ok) throw new Error(); return r.json(); }).then((d) => setRows(d.rows)).catch(() => setErr(true));
+    fetch(apiUrl('/api/leaderboard')).then((r) => { if (!r.ok) throw new Error(); return r.json(); }).then((d) => { setEnabled(d.enabled !== false); setRows(d.rows ?? []); }).catch(() => setErr(true));
   };
   useEffect(load, []);
   const local = Object.entries(profile.local).map(([name, v]) => ({ name, ...v })).sort((a, b) => b.points - a.points || b.wins - a.wins);
@@ -85,6 +87,7 @@ export function Leaderboard() {
           {tab === 'global' && (
             err ? <div className="empty"><b>Can't reach the leaderboard</b>You seem to be offline.<div style={{ marginTop: 12 }}><Btn size="small" onClick={load}>Try again</Btn></div></div>
               : !rows ? <div className="empty"><div className="spinner" /></div>
+                : !enabled ? <div className="empty" data-testid="leaderboard-off"><b>Online rankings are coming soon</b>We'll switch them on once scores can be kept safely and fairly. Your own stats are on your Profile, and offline scores are in the other tab.</div>
                 : !rows.length ? <div className="empty"><b>No scores yet</b>Be the first — play a round online.<div style={{ marginTop: 12 }}><Btn color="pink" onClick={() => navigate('/play/online')}>Play Online</Btn></div></div>
                   : (
                     <div className="list">

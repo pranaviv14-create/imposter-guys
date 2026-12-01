@@ -7,6 +7,8 @@ import {
 import { cleanText, clueGivesAwayWord, hintFor, pickWord, shuffle } from '../shared/words.ts';
 
 type Send = (m: ServerMsg) => void;
+/** Closes the socket that currently owns a seat (used when it is replaced or the player is removed). */
+type Close = (code: number, reason: string) => void;
 
 export interface Member {
   id: string;
@@ -21,6 +23,8 @@ export interface Member {
   score: number;
   active: boolean;
   send: Send | null;
+  /** closes the socket that owns this seat */
+  close: Close | null;
   dropTimer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -32,7 +36,12 @@ export interface RoomHooks {
   dropGameMs?: number;
   /** multiplies every phase timer (used by slow automated test machines) */
   timeScale?: number;
+  /** a player reported another one (see server/reports.ts) */
+  onReport?: (room: Room, report: { reporter: Member; target: Member; reason: string; details: string; recentChat: string[] }) => void;
 }
+
+/** WebSocket close codes the client understands. */
+export const CLOSE = { replaced: 4000, removed: 4001, revoked: 4002 } as const;
 
 let nextId = 1;
 const clampInt = (v: unknown, lo: number, hi: number, d: number) => {
@@ -79,17 +88,28 @@ export class Room {
   private timesImposter: Record<string, number> = {};
   private chatId = 1;
   private closed = false;
+  /** seats (tokens) and devices (profiles) the host removed: they can't come straight back into this room */
+  private banned = new Set<string>();
+  private reportsBy = new Map<string, number>();
 
   constructor(public code: string, private hooks: RoomHooks) {}
 
   // ---------------------------------------------------------------- membership
 
-  join(input: { token: string; profile: string; name: string; look: unknown }, send: Send): Member | { error: string; msg: string } {
+  join(input: { token: string; profile: string; name: string; look: unknown }, send: Send, close: Close | null = null): Member | { error: string; msg: string } {
+    if (this.banned.has(`t:${input.token}`) || (input.profile && this.banned.has(`p:${input.profile}`))) {
+      return { error: 'removed', msg: 'The host removed you from this room.' };
+    }
     const existing = this.members.find((m) => m.token === input.token);
     if (existing) {
-      // reconnect / refresh: re-attach the socket, keep role, score and seat
-      if (existing.send && existing.send !== send) existing.send({ t: 'bye', reason: 'Opened in another tab' });
+      // reconnect / refresh: re-attach the socket, keep role, score and seat.
+      // The old socket (if still open) is told why, then revoked and closed: it can no longer act for this seat.
+      if (existing.send && existing.send !== send) {
+        existing.send({ t: 'bye', reason: 'Opened in another tab' });
+        existing.close?.(CLOSE.replaced, 'replaced');
+      }
       existing.send = send;
+      existing.close = close;
       existing.connected = true;
       if (existing.dropTimer) clearTimeout(existing.dropTimer);
       existing.dropTimer = null;
@@ -105,7 +125,7 @@ export class Room {
       token: input.token, profile: input.profile, name, look: sanitizeLook(input.look),
       ready: false, connected: true, camOn: false, micOn: false, score: 0,
       active: false, // late joiners sit out until the next round starts
-      send, dropTimer: null,
+      send, close, dropTimer: null,
     };
     this.members.push(m);
     if (!this.hostId || !this.get(this.hostId)) this.hostId = m.id;
@@ -113,9 +133,15 @@ export class Room {
     return m;
   }
 
+  /** True only while this socket still owns this seat in this (open) room. */
+  owns(m: Member, send: Send): boolean {
+    return !this.closed && m.send === send && this.members.includes(m);
+  }
+
   disconnect(m: Member, send: Send) {
-    if (m.send !== send) return; // a newer socket already took over
+    if (m.send !== send || !this.members.includes(m)) return; // a newer socket already took over, or the seat is gone
     m.send = null;
+    m.close = null;
     m.connected = false;
     m.camOn = false;
     m.micOn = false;
@@ -138,6 +164,9 @@ export class Room {
     if (idx < 0) return;
     if (m.dropTimer) clearTimeout(m.dropTimer);
     if (reason && m.send) m.send({ t: 'bye', reason });
+    // revoke the seat's socket: whatever it sends from now on is ignored, and it is closed
+    if (m.close) m.close(reason === 'left' ? 1000 : CLOSE.removed, reason === 'left' ? 'left' : 'removed');
+    m.close = null;
     m.send = null;
     m.connected = false;
     this.members.splice(idx, 1);
@@ -201,14 +230,7 @@ export class Room {
         break;
       case 'settings':
         if (!isHost || (this.phase !== 'lobby' && this.phase !== 'results')) return this.err(m, 'forbidden', 'Only the host can change the rules, between games.');
-        this.settings = {
-          imposters: clampInt(msg.settings?.imposters, 1, MAX_ONLINE_PLAYERS, this.settings.imposters),
-          clueRounds: clampInt(msg.settings?.clueRounds, 1, 10, this.settings.clueRounds),
-          turnSecs: clampInt(msg.settings?.turnSecs, 10, 90, this.settings.turnSecs),
-          discussSecs: clampInt(msg.settings?.discussSecs, 0, 300, this.settings.discussSecs),
-          voteSecs: clampInt(msg.settings?.voteSecs, 10, 120, this.settings.voteSecs),
-          hints: clampInt(msg.settings?.hints, 0, 2, this.settings.hints),
-        };
+        this.handleSettings(msg.settings);
         break;
       case 'start':
       case 'next': {
@@ -275,7 +297,22 @@ export class Room {
       case 'kick': {
         if (!isHost || msg.id === m.id) return;
         const target = this.get(msg.id);
-        if (target) this.remove(target, 'The host removed you from the room.');
+        if (!target) return;
+        // room-scoped: the removed seat and device can't simply rejoin this room (see README, moderation limits)
+        this.banned.add(`t:${target.token}`);
+        if (target.profile) this.banned.add(`p:${target.profile}`);
+        this.remove(target, 'The host removed you from the room.');
+        return;
+      }
+      case 'report': {
+        const target = this.get(msg.id);
+        if (!target || target === m) return;
+        const n = this.reportsBy.get(m.id) ?? 0;
+        if (n >= 5) return this.err(m, 'reports', "You've sent the maximum number of reports for this room.");
+        this.reportsBy.set(m.id, n + 1);
+        const recentChat = this.chat.filter((c) => c.from === target.id).slice(-5).map((c) => c.text);
+        this.hooks.onReport?.(this, { reporter: m, target, reason: msg.reason, details: cleanText(msg.details, 200), recentChat });
+        m.send?.({ t: 'notice', msg: `Thanks — your report about ${target.name} was sent to the moderators.` });
         return;
       }
       case 'signal': {
@@ -291,6 +328,18 @@ export class Room {
         return;
     }
     this.broadcast();
+  }
+
+  /** Clamps and stores rule changes (host between games, or the creator when the room is made). */
+  handleSettings(raw: Partial<RoomSettings> | undefined) {
+    this.settings = {
+      imposters: clampInt(raw?.imposters, 1, MAX_ONLINE_PLAYERS, this.settings.imposters),
+      clueRounds: clampInt(raw?.clueRounds, 1, 10, this.settings.clueRounds),
+      turnSecs: clampInt(raw?.turnSecs, 10, 90, this.settings.turnSecs),
+      discussSecs: clampInt(raw?.discussSecs, 0, 300, this.settings.discussSecs),
+      voteSecs: clampInt(raw?.voteSecs, 10, 120, this.settings.voteSecs),
+      hints: clampInt(raw?.hints, 0, 2, this.settings.hints),
+    };
   }
 
   private err(m: Member, code: string, msg: string) { m.send?.({ t: 'error', code, msg }); }

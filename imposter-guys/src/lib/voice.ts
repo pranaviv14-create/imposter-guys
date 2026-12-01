@@ -49,6 +49,11 @@ class Mic {
   private analyser: AnalyserNode | null = null;
   private buf: Uint8Array<ArrayBuffer> | null = null;
 
+  /** bumped by stop(): a permission prompt that resolves after stop() must not turn the mic back on */
+  private gen = 0;
+  /** every speech recognition currently running, so leaving a room can stop them all */
+  private listening = new Set<() => void>();
+
   get on() { return micStore.get().state === 'on'; }
   /** the live track for voice chat (null while off) */
   track(): MediaStreamTrack | null { return this.stream?.getAudioTracks()[0] ?? null; }
@@ -57,8 +62,11 @@ class Mic {
     if (this.on) return true;
     if (!navigator.mediaDevices?.getUserMedia) { micStore.set({ state: 'unsupported', muted: false }); return false; }
     micStore.set({ state: 'starting', muted: false });
+    const gen = this.gen;
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+      if (gen !== this.gen) { stream.getTracks().forEach((t) => t.stop()); return false; } // the player left while the prompt was open
+      this.stream = stream;
       const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AC();
       void this.ctx.resume().catch(() => {});
@@ -70,6 +78,7 @@ class Mic {
       this.applyGate();
       return true;
     } catch (e) {
+      if (gen !== this.gen) return false;
       const name = (e as { name?: string }).name;
       micStore.set({ state: name === 'NotAllowedError' || name === 'SecurityError' ? 'denied' : 'error', muted: false });
       return false;
@@ -77,11 +86,19 @@ class Mic {
   }
 
   stop() {
+    this.gen++;
+    this.stopListening();
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
     void this.ctx?.close().catch(() => {});
     this.ctx = this.analyser = this.buf = null;
     micStore.set({ state: 'off', muted: false });
+  }
+
+  /** Stops every speech recognition that is running. */
+  stopListening() {
+    for (const stop of [...this.listening]) stop();
+    this.listening.clear();
   }
 
   setMuted(muted: boolean) {
@@ -141,7 +158,9 @@ class Mic {
       try { r.start(); } catch { wanted = false; cb.onError?.('start'); }
     };
     begin();
-    return () => { wanted = false; try { rec?.abort(); } catch { /* already stopped */ } };
+    const stop = () => { wanted = false; this.listening.delete(stop); try { rec?.abort(); } catch { /* already stopped */ } };
+    this.listening.add(stop);
+    return stop;
   }
 }
 

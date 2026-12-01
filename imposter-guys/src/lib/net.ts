@@ -17,6 +17,19 @@ const wsUrl = () => (SERVER_URL ? SERVER_URL.replace(/^http/, 'ws') : `${locatio
  */
 export const serverStore = createStore<{ state: 'unknown' | 'waking' | 'ready'; since: number }>({ state: 'unknown', since: Date.now() });
 let warming: Promise<boolean> | null = null;
+
+/**
+ * True only for the game server's own health answer: JSON { ok: true, service: 'imposter-guys' }.
+ * A 200 HTML page (e.g. the static site answering on the wrong address, or a host's
+ * "waking up" page) does NOT count as a ready game server.
+ */
+export async function isGameServer(r: Response): Promise<boolean> {
+  if (!r.ok || !/application\/json/i.test(r.headers.get('content-type') ?? '')) return false;
+  try {
+    const body = (await r.json()) as { ok?: unknown; service?: unknown };
+    return body.ok === true && body.service === 'imposter-guys';
+  } catch { return false; }
+}
 export function wakeServer(): Promise<boolean> {
   if (serverStore.get().state === 'ready') return Promise.resolve(true);
   warming ??= (async () => {
@@ -29,7 +42,7 @@ export function wakeServer(): Promise<boolean> {
           const kill = setTimeout(() => ctl.abort(), 20_000);
           const r = await fetch(apiUrl('/api/health'), { cache: 'no-store', signal: ctl.signal });
           clearTimeout(kill);
-          if (r.ok) { serverStore.set({ state: 'ready', since: t0 }); return true; }
+          if (await isGameServer(r)) { serverStore.set({ state: 'ready', since: t0 }); return true; }
         } catch { /* still asleep, or offline */ }
         await new Promise((res) => setTimeout(res, 2000));
       }
@@ -154,6 +167,9 @@ class Net {
           saveSession({ token: session().token });
           netStore.set({ status: 'error', error: m.msg, state: null, myId: null, skew: 0 });
         } else toast(m.msg, 'error');
+        break;
+      case 'notice':
+        toast(m.msg, 'good');
         break;
       case 'bye':
         this.close(true);

@@ -8,6 +8,9 @@ import { faceCam, faceStore } from '../lib/face';
 import { net, netStore, savedRoomCode } from '../lib/net';
 import { navigate } from '../lib/router';
 import { remoteFaces } from '../lib/rtc';
+import { leaveRoom } from '../lib/roomExit';
+import { forRoom, isBlocked, moderationStore, toggleBlock, toggleMute } from '../lib/moderation';
+import { REPORT_REASONS } from '../../shared/validate';
 import { getStage, useScene } from '../lib/stage';
 import { recordGame, settingsStore, toast, useStore } from '../lib/store';
 import { mic, micStore, oneWord, speechSupported, voiceGate } from '../lib/voice';
@@ -20,6 +23,8 @@ export function Room({ code }: { code: string }) {
   const ns = useStore(netStore);
   const face = useStore(faceStore);
   const faces = useStore(remoteFaces);
+  const moderation = useStore(moderationStore);
+  useEffect(() => forRoom(code), [code]);
   const s = ns.state;
   const camOn = face.state === 'on';
   const [chatOpen, setChatOpen] = useState(false);
@@ -36,6 +41,16 @@ export function Room({ code }: { code: string }) {
     voiceGate.set({ send: !speaker || speaker === myId, hear: !speaker || speaker !== myId, speaker });
   }, [speaker, myId]);
   useEffect(() => () => voiceGate.set({ send: true, hear: true, speaker: null }), []);
+
+  // navigating away from the room (back button, a menu link...) is leaving it: end the seat and all media.
+  // Customise is the one exception — it returns to this room (/characters?back=CODE).
+  useEffect(() => () => {
+    setTimeout(() => {
+      const p = location.pathname;
+      const customising = p === '/characters' && new URLSearchParams(location.search).get('back') === code;
+      if (!p.startsWith('/room/') && !customising && netStore.get().state?.code === code) leaveRoom();
+    }, 0);
+  }, [code]);
 
   // entering by URL / refresh: resume our seat, or go through the join form
   useEffect(() => {
@@ -180,7 +195,7 @@ export function Room({ code }: { code: string }) {
       return {
         rank: s.matchOver ? rank : undefined, id: p.id, look: p.look, name: me ? `${p.name} (you)` : p.name, tag, tagKind, anim,
         bubble: s.phase === 'clues' || s.phase === 'discussion' || s.phase === 'voting' ? wordsOf(p.id) : s.phase === 'results' && rank <= 3 ? `#${rank}\u00a0·\u00a0${p.score}\u00a0pts` : null,
-        face: me ? (camOn ? 'local' : null) : p.camOn && stream ? stream : null,
+        face: me ? (camOn ? 'local' : null) : p.camOn && stream && !moderation.blocked.includes(p.id) ? stream : null,
         dim: !p.connected, glow: s.matchOver ? rank === 1 : p.id === turnId || (s.phase === 'results' && !!r?.imposterIds.includes(p.id)),
         faceTo: !s.matchOver && s.phase === 'results' && pointing && r ? r.votes[p.id] ?? null : null,
       };
@@ -191,9 +206,10 @@ export function Room({ code }: { code: string }) {
       // (phones put 4+ players in two rows, which need to sit a bit lower to clear the top bar)
       frame: s.matchOver ? { wide: [0.5, 0.38], tall: [0.5, 0.48] } : s.phase === 'results' ? { wide: [0.5, 0.27], tall: [0.5, 0.46] } : s.phase === 'clues' || s.phase === 'discussion' || s.phase === 'voting' ? { wide: [0.5, 0.42], tall: [0.5, s.phase === 'voting' ? 0.48 : 0.40] } : { wide: [0.5, 0.39], tall: [0.5, 0.4 + rowsDrop] },
       // tap a Guy: see their words, fix your own, or (while voting) vote for them
-      onTap: (id) => { if ((s.phase === 'clues' || s.phase === 'discussion' || s.phase === 'voting') && s.players.find((p) => p.id === id)?.active) setSel(id); },
+      // in the lobby and between games this opens the player card (mute, block, report, remove)
+      onTap: (id) => { const p = s.players.find((x) => x.id === id); if (p && (p.active || s.phase === 'lobby' || s.phase === 'results')) setSel(id); },
     };
-  }, [s, faces, camOn, pointing, hasRows, stageBox]);
+  }, [s, faces, camOn, pointing, hasRows, stageBox, moderation]);
   useScene(scene);
 
   const left = useCountdown(s?.deadline ?? null, ns.skew);
@@ -227,7 +243,7 @@ export function Room({ code }: { code: string }) {
     if (navigator.share) { try { await navigator.share({ title: 'IMPOSTER GUYS', text: `Join my room ${s.code}!`, url: inviteUrl }); } catch { /* cancelled */ } }
     else void copy(inviteUrl, 'Invite link copied!');
   };
-  const leave = () => { net.leave(); faceCam.stop(); mic.stop(); navigate('/play'); };
+  const leave = () => { leaveRoom(); navigate('/play'); };
   const final = s.matchOver;
   const gameOf = `Game ${s.game}`;
 
@@ -384,6 +400,7 @@ function MicCheck({ onClose }: { onClose: () => void }) {
             <Btn color={listening ? 'yellow' : 'blue'} onClick={test}>{listening ? 'Listening…' : heard ? 'Try another word' : 'Test voice → word'}</Btn>
           </>
         ) : <p className="muted">This browser cannot turn speech into text (try Chrome). You can still talk to the room and type your words.</p>}
+        {speechSupported() && <p className="muted fine" data-testid="speech-disclosure">Speech-to-text is done by your browser; some browsers (like Chrome) send the audio to their speech service. You can always type instead.</p>}
         {err && <p className="muted" style={{ color: 'var(--red)' }}>{err}</p>}
     </Modal>
   );
@@ -572,6 +589,7 @@ function CluePanel({ s, name, isHost }: { s: PublicState; name: (id: string) => 
               </form>
             )}
             <p className="muted">🔇 Everyone else's mic is off while you speak, so only your voice is heard.</p>
+            {speechSupported() && !typing && <p className="muted fine" data-testid="speech-disclosure">Speech-to-text is done by your browser; some browsers (like Chrome) send the audio to their speech service. You can always type instead.</p>}
           </>
         )
       ) : (
@@ -586,6 +604,43 @@ function CluePanel({ s, name, isHost }: { s: PublicState; name: (id: string) => 
 }
 
 /** Opens when a Guy is tapped: their words, an editor for your own, and the vote button during voting. */
+const REASON_TEXT: Record<(typeof REPORT_REASONS)[number], string> = {
+  cheating: 'Cheating', 'offensive-name': 'Offensive name', harassment: 'Harassment', 'inappropriate-camera': 'Inappropriate camera', spam: 'Spam', other: 'Something else',
+};
+
+/** Mute / block (just for you), report (to the moderators) and, for the host, remove from the room. */
+function PlayerSafety({ s, id, name, onClose }: { s: PublicState; id: string; name: string; onClose: () => void }) {
+  const mod = useStore(moderationStore);
+  const [reporting, setReporting] = useState(false);
+  const [confirmKick, setConfirmKick] = useState(false);
+  const muted = mod.muted.includes(id);
+  const blocked = mod.blocked.includes(id);
+  const isHost = s.hostId === s.you.id;
+  return (
+    <div className="safety" data-testid="player-safety">
+      <div className="row wrap">
+        <Btn size="small" id="mute-player" onClick={() => toggleMute(id)}>{muted ? 'Unmute' : 'Mute'}</Btn>
+        <Btn size="small" id="block-player" onClick={() => toggleBlock(id)}>{blocked ? 'Unblock' : 'Block'}</Btn>
+        <Btn size="small" id="report-player" onClick={() => setReporting((v) => !v)}>Report</Btn>
+        {isHost && <Btn size="small" id="remove-player" onClick={() => setConfirmKick(true)}>Remove</Btn>}
+      </div>
+      {blocked && <p className="muted fine">Blocked: you won't hear {name}, see their chat or their camera. Only you are affected.</p>}
+      {reporting && (
+        <div className="row wrap" role="group" aria-label="Report reason">
+          {REPORT_REASONS.map((r) => <Btn key={r} size="small" color="yellow" onClick={() => { net.send({ t: 'report', id, reason: r }); setReporting(false); }}>{REASON_TEXT[r]}</Btn>)}
+        </div>
+      )}
+      {confirmKick && (
+        <div className="row wrap">
+          <span className="grow muted">Remove {name}? They can't come back into this room.</span>
+          <Btn size="small" color="pink" id="confirm-remove" onClick={() => { net.send({ t: 'kick', id }); onClose(); }}>Remove</Btn>
+          <Btn size="small" onClick={() => setConfirmKick(false)}>Cancel</Btn>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function WordsSheet({ s, id, onClose }: { s: PublicState; id: string; onClose: () => void }) {
   const p = s.players.find((x) => x.id === id)!;
   const me = id === s.you.id;
@@ -605,6 +660,7 @@ function WordsSheet({ s, id, onClose }: { s: PublicState; id: string; onClose: (
         {me && words.length > 0 && <p className="muted">Mic heard it wrong? Fix it here. Everyone sees that a word was edited.</p>}
         {canVote && <Btn color="pink" size="big" block id="vote-this" onClick={() => { sound.play('vote'); net.send({ t: 'vote', target: id }); onClose(); }}>Vote for {p.name}</Btn>}
         {s.phase === 'voting' && !me && s.you.vote && <p className="muted">{s.you.vote === id ? 'You voted for this player.' : 'Your vote is already locked in.'}</p>}
+        {!me && <PlayerSafety s={s} id={id} name={p.name} onClose={onClose} />}
     </Modal>
   );
 }
@@ -707,7 +763,7 @@ function Chat({ s, open, onClose }: { s: PublicState; open: boolean; onClose: ()
       <div className="row"><h3 className="grow">Table talk</h3>{open && <button className="icon-btn" style={{ width: 34, height: 34 }} aria-label="Close chat" onClick={onClose}>{Icon.close}</button>}</div>
       <div className="log" ref={log} aria-live="polite">
         {!s.chat.length && <span className="muted">Say hi, accuse someone, deny everything.</span>}
-        {s.chat.map((c) => <div key={c.id}><b style={{ color: colorOf(s.players.find((p) => p.id === c.from)?.look.color ?? '').hex, WebkitTextStroke: '0.4px var(--ink)' }}>{c.name}:</b> {c.text}</div>)}
+        {s.chat.filter((c) => !isBlocked(c.from)).map((c) => <div key={c.id}><b style={{ color: colorOf(s.players.find((p) => p.id === c.from)?.look.color ?? '').hex, WebkitTextStroke: '0.4px var(--ink)' }}>{c.name}:</b> {c.text}</div>)}
       </div>
       <div className="emotes">{EMOTES.map(([k, label]) => <button key={k} onClick={() => net.send({ t: 'emote', kind: k })}>{label}</button>)}</div>
       <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) { net.send({ t: 'chat', text }); setText(''); } }}>

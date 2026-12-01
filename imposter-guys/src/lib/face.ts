@@ -66,6 +66,9 @@ class FaceCam {
     this.paintFallback(0);
   }
 
+  /** bumped by stop(): a permission prompt that resolves after stop() must not turn the camera back on */
+  private gen = 0;
+
   get on() { return faceStore.get().state === 'on'; }
 
   async start(): Promise<boolean> {
@@ -76,15 +79,20 @@ class FaceCam {
       return false;
     }
     faceStore.set({ state: 'starting', mode: 'track', tracking: false });
+    const gen = this.gen;
     try {
-      this.camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }, audio: false });
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } }, audio: false });
+      if (gen !== this.gen) { stream.getTracks().forEach((t) => t.stop()); return false; } // the player left while the prompt was open
+      this.camStream = stream;
     } catch (e) {
+      if (gen !== this.gen) return false;
       const denied = (e as DOMException)?.name === 'NotAllowedError' || (e as DOMException)?.name === 'SecurityError';
       faceStore.set({ state: denied ? 'denied' : 'error', mode: 'track', tracking: false, message: denied ? 'Camera permission was declined.' : 'No camera could be started.' });
       return false;
     }
     this.video.srcObject = this.camStream;
     try { await this.video.play(); } catch { /* will play on next gesture */ }
+    if (gen !== this.gen || !this.camStream) return false; // stopped while the video was starting
     this.camStream.getVideoTracks()[0]?.addEventListener('ended', () => this.stop());
     faceStore.set({ state: 'on', mode: 'track', tracking: false });
     this.loading ??= this.loadModel();
@@ -96,6 +104,7 @@ class FaceCam {
   }
 
   stop() {
+    this.gen++;
     cancelAnimationFrame(this.raf);
     this.camStream?.getTracks().forEach((t) => t.stop());
     this.camStream = null;

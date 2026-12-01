@@ -1,9 +1,35 @@
-# Render blueprint: one free web service that runs the game server (and can also serve the site itself).
+# Render blueprint: one web service that runs the game server (and can also serve the site itself).
+# If your service was created by hand (not from this blueprint), set the same environment
+# variables in the Render dashboard: Service -> Environment.
 services:
   - type: web
     name: imposter-guys
     runtime: node
     plan: free
-    buildCommand: npm install --include=dev && npm run build
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      # Browser origins allowed to open game connections, comma separated.
+      # Set this to your frontend address, e.g. https://imposter-guys.vercel.app
+      - key: ALLOWED_ORIGINS
+        sync: false
+      # Render puts one proxy in front of the service: use its X-Forwarded-For entry as the client address.
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      # Public rankings stay off until there is durable storage (see README "Leaderboard").
+      - key: LEADERBOARD_ENABLED
+        value: "0"
+      # Optional: short-lived TURN credentials (coturn use-auth-secret or compatible provider).
+      - key: TURN_SECRET
+        sync: false
+      - key: TURN_URLS
+        sync: false
+      # Optional: lets moderators read reports at /api/reports (Authorization: Bearer <token>).
+      - key: REPORTS_ADMIN_TOKEN
+        sync: false
+      # Optional: enables /api/metrics for staging capacity tests.
+      - key: METRICS_TOKEN
+        sync: false

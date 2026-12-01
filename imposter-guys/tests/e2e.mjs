@@ -74,7 +74,8 @@ const C = await enter('Cy', code);
 const all = [A, B, C];
 globalThis.__pages = all;
 await A.click('#rules');
-await A.click('[data-set=clueRounds-2]');
+// rounds per game is a −/+ stepper now; 2 is already the default
+await A.waitForSelector('[data-testid=step-clueRounds]');
 await A.click('[data-set=discussSecs-0]');
 await A.click('[data-set=hints-2]');
 await A.waitForFunction(() => /1 imposter.*2 rounds per game.*No talk time.*Category \+ clue/.test(document.querySelector('[data-testid=rules-summary]')?.textContent ?? ''));
@@ -82,7 +83,7 @@ await shot(A, '01-lobby-rules');
 await A.getByRole('button', { name: 'Done' }).click();
 // other players can read the rules but not change them
 await B.click('#rules');
-assert.equal(await B.locator('[data-set=clueRounds-3]').isDisabled(), true);
+assert.equal(await B.locator('[data-set=clueRounds-up]').isDisabled(), true);
 await B.getByRole('button', { name: 'Done' }).click();
 // mic check
 await A.click('#mic-check');

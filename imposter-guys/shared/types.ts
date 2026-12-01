@@ -97,7 +97,7 @@ export interface PublicState {
 }
 
 export type ClientMsg =
-  | { t: 'hello'; action: 'create' | 'join'; code?: string; token: string; profile: string; name: string; look: Look }
+  | { t: 'hello'; action: 'create' | 'join'; code?: string; token: string; profile: string; name: string; look: Look; settings?: Partial<RoomSettings> }
   | { t: 'ready'; v: boolean }
   | { t: 'look'; look: Look }
   | { t: 'cam'; on: boolean }
@@ -115,6 +115,8 @@ export type ClientMsg =
   | { t: 'chat'; text: string }
   | { t: 'emote'; kind: string }
   | { t: 'kick'; id: string }
+  /** report a player to the moderators (see server/reports.ts) */
+  | { t: 'report'; id: string; reason: 'cheating' | 'offensive-name' | 'harassment' | 'inappropriate-camera' | 'spam' | 'other'; details?: string }
   | { t: 'signal'; to: string; data: unknown }
   | { t: 'leave' };
 
@@ -124,7 +126,9 @@ export type ServerMsg =
   | { t: 'error'; code: string; msg: string }
   | { t: 'signal'; from: string; data: unknown }
   | { t: 'emote'; from: string; kind: string }
-  | { t: 'bye'; reason: string };
+  | { t: 'bye'; reason: string }
+  /** a friendly, non-error message (e.g. a report was received) */
+  | { t: 'notice'; msg: string };
 
 export interface RTCIceServerLike { urls: string | string[]; username?: string; credential?: string }
 

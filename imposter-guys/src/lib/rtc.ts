@@ -1,6 +1,7 @@
 import type { PublicState } from '../../shared/types';
 import { faceCam, faceStore } from './face';
 import { net, netStore } from './net';
+import { isSilenced, moderationStore } from './moderation';
 import { createStore } from './store';
 import { mic, micStore, voiceGate } from './voice';
 
@@ -32,7 +33,9 @@ class FaceMesh {
     netStore.subscribe(() => this.sync());
     faceStore.subscribe(() => this.onCamChange());
     micStore.subscribe(() => this.onMicChange());
-    voiceGate.subscribe(() => { for (const a of this.audio.values()) a.muted = !voiceGate.get().hear; });
+    const applyMutes = () => { for (const [id, a] of this.audio) a.muted = !voiceGate.get().hear || isSilenced(id); };
+    voiceGate.subscribe(applyMutes);
+    moderationStore.subscribe(applyMutes);
     // browsers may refuse to start sound before the first tap: retry on any tap
     window.addEventListener('pointerdown', () => { for (const a of this.audio.values()) if (a.paused) void a.play().catch(() => {}); });
   }
@@ -58,7 +61,7 @@ class FaceMesh {
       this.audio.set(id, el);
     }
     el.srcObject = new MediaStream([track]);
-    el.muted = !voiceGate.get().hear;
+    el.muted = !voiceGate.get().hear || isSilenced(id);
     void el.play().catch(() => {});
   }
 
@@ -198,6 +201,9 @@ class FaceMesh {
       remoteFaces.set(next);
     }
   }
+
+  /** Closes every peer connection (leaving a room). */
+  hangUp() { this.closeAll(); }
 
   private closeAll() {
     this.active = false;

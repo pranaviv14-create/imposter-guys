@@ -37,13 +37,21 @@ Development (hot reload, client on :5173 proxied to the server on :8787):
 npm run dev
 ```
 
+Node **24** is the supported runtime (`.nvmrc`, `engines` in `package.json`, `render.yaml`).
+
 Tests:
 
 ```bash
-npm test                                   # game rules, privacy and scoring (no browser)
+npm test                                   # game rules + real WebSocket server tests (tests/ws.test.ts)
+npm run smoke                              # health + create/join + one full text-only game (server must be running)
+npm run test:browser                       # camera/mic stop on leave, kick, back button, late permission
 node tests/e2e.mjs                         # 3 phone-sized browsers play a 2-game match
 node tests/offline.mjs                     # pass-the-device mode with the network cut
 ```
+
+`npm run smoke` targets `http://localhost:8787` by default; set `SMOKE_URL` to an explicitly chosen
+staging server to smoke-test a deployment. Operations, moderation, leaderboard and capacity
+testing are documented in [OPERATIONS.md](OPERATIONS.md).
 
 Cameras and microphones only work on `https://` or `localhost` (a browser rule). Both hosts
 below give you https automatically.
@@ -66,6 +74,23 @@ which Netlify does not run, so that part goes on Render. Do it in this order:
 **Vercel instead of Netlify** works the same way: import the repository, add the same
 `VITE_SERVER_URL` environment variable (your Render address), deploy. `vercel.json` is included.
 Like Netlify, Vercel cannot run the game server itself, so step 2 (Render) is still needed.
+
+**This repository keeps the app in a sub-folder (`imposter-guys/`).** On Vercel, Netlify and
+Render set the project's *Root Directory* to `imposter-guys` (Vercel: Project → Settings →
+General → Root Directory; Render: Settings → Root Directory; Netlify: Site configuration →
+Build & deploy → Base directory). Otherwise the build cannot find `package.json`.
+
+**How the frontend finds the game server:** `VITE_SERVER_URL` is baked into the site at build
+time (Vercel/Netlify environment variable, e.g. `https://imposter-guys.onrender.com`, no trailing
+slash). `public/config.js` (`window.IG_SERVER`) can override it after a build without rebuilding.
+If both are empty the site talks to the server that served it (`npm start`, Render alone).
+The site checks `/api/health` and only treats the server as ready when it answers with the
+game's own JSON (`{"ok":true,"service":"imposter-guys"}`) — an HTML page does not count.
+
+**Required on the game server for the split setup:** set `ALLOWED_ORIGINS` to the frontend
+address, e.g. `ALLOWED_ORIGINS=https://imposter-guys.vercel.app`. When it is unset the server
+accepts game connections from any website (and logs a warning); when it is set, other websites
+are refused. See OPERATIONS.md for every server setting.
 
 No GitHub? Run `npm install && npm run build` on a computer, write your Render address into
 `dist/config.js` (`window.IG_SERVER = "https://..."`) and drag the `dist` folder onto
@@ -172,9 +197,19 @@ WebRTC needs a TURN relay for players behind strict NATs. The server hands ICE s
 players after they join a room; configure them with environment variables, never in
 frontend code:
 
+Preferred: short-lived credentials. Give the server the TURN service's shared secret; it mints a
+fresh username/password for every player when they join a room (TURN REST scheme: coturn
+`use-auth-secret`, and compatible managed services). Credentials expire after `TURN_TTL_SECONDS`
+(default 1 hour), and the secret never reaches a browser:
+
+```bash
+TURN_SECRET=... TURN_URLS=turn:turn.example.com:3478,turns:turn.example.com:5349 npm start
+```
+
+Older options (static credentials, or a full list) still work:
+
 ```bash
 TURN_URL=turn:turn.example.com:3478 TURN_USER=... TURN_PASS=... npm start
-# or the full list:
 ICE_SERVERS='[{"urls":"stun:..."},{"urls":"turn:...","username":"...","credential":"..."}]' npm start
 ```
 
