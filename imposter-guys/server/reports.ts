@@ -20,18 +20,31 @@ export interface ReportRecord {
   recentChat: string[];
 }
 
-export class Reports {
+/** What a report store says about one write. `ok: false` means nothing was saved. */
+export type ReportWrite = { ok: true } | { ok: false; error: string };
+
+/** Anything that can store reports (the file store below, or a durable service later). */
+export interface ReportStore {
+  add(r: ReportRecord): ReportWrite | Promise<ReportWrite>;
+  list(limit?: number): ReportRecord[] | Promise<ReportRecord[]>;
+}
+
+export class Reports implements ReportStore {
   constructor(private file: string, private retentionDays: number) {
     this.prune();
     setInterval(() => this.prune(), 24 * 3600_000).unref();
   }
 
-  add(r: ReportRecord) {
+  /** Appends one report; succeeds only once the line is in the file. */
+  add(r: ReportRecord): ReportWrite {
     try {
       mkdirSync(dirname(this.file), { recursive: true });
       appendFileSync(this.file, `${JSON.stringify(r)}\n`);
+      return { ok: true };
     } catch (e) {
+      // the message (an OS error) never contains report contents
       console.error('could not save a report:', (e as Error).message);
+      return { ok: false, error: 'storage' };
     }
   }
 

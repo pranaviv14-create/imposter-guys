@@ -75,10 +75,18 @@ which Netlify does not run, so that part goes on Render. Do it in this order:
 `VITE_SERVER_URL` environment variable (your Render address), deploy. `vercel.json` is included.
 Like Netlify, Vercel cannot run the game server itself, so step 2 (Render) is still needed.
 
-**This repository keeps the app in a sub-folder (`imposter-guys/`).** On Vercel, Netlify and
-Render set the project's *Root Directory* to `imposter-guys` (Vercel: Project → Settings →
-General → Root Directory; Render: Settings → Root Directory; Netlify: Site configuration →
-Build & deploy → Base directory). Otherwise the build cannot find `package.json`.
+**This repository keeps the app in a sub-folder (`imposter-guys/`).** Point every host at it,
+otherwise the build cannot find `package.json`:
+
+- **Render, from the Blueprint:** New → Blueprint, and set *Blueprint Path* to
+  `imposter-guys/render.yaml`. The Blueprint sets `rootDir: imposter-guys` itself.
+- **Render, a service you created by hand:** Settings → Build & Deploy → *Root Directory* =
+  `imposter-guys`. Keep the build command `npm ci --include=dev && npm run build` and the start
+  command `npm start` (both run inside that folder).
+- **Vercel:** Project → Settings → General → *Root Directory* = `imposter-guys`.
+- **Netlify:** Site configuration → Build & deploy → *Base directory* = `imposter-guys`.
+
+Exact staging settings are in OPERATIONS.md ("Staging setup").
 
 **How the frontend finds the game server:** `VITE_SERVER_URL` is baked into the site at build
 time (Vercel/Netlify environment variable, e.g. `https://imposter-guys.onrender.com`, no trailing

@@ -20,6 +20,7 @@ export const LIMITS = {
   id: 40,
   reason: 32,
   details: 200,
+  rid: 40,
   sdp: 20_000,
   inst: 80,
   sid: 40,
@@ -111,7 +112,7 @@ export function parseClientMsg(raw: unknown): ClientMsg | null {
     case 'kick':
       return str(m.id, LIMITS.id, 1) ? (m as ClientMsg) : null;
     case 'report':
-      return str(m.id, LIMITS.id, 1) && (REPORT_REASONS as readonly string[]).includes(m.reason as string) && optStr(m.details, LIMITS.details)
+      return str(m.id, LIMITS.id, 1) && (REPORT_REASONS as readonly string[]).includes(m.reason as string) && optStr(m.details, LIMITS.details) && str(m.rid, LIMITS.rid, 1)
         ? (m as ClientMsg) : null;
     case 'signal':
       return str(m.to, LIMITS.id, 1) && signalData(m.data) ? (m as ClientMsg) : null;

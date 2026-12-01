@@ -9,7 +9,7 @@ import { cleanText } from '../shared/words.ts';
 import { loadConfig, type ServerConfig } from './config.ts';
 import { Leaderboard } from './leaderboard.ts';
 import { Gauge, TokenBucket, WindowCounter } from './limits.ts';
-import { Reports } from './reports.ts';
+import { Reports, type ReportStore } from './reports.ts';
 import { CLOSE, Room, type Member } from './room.ts';
 import { iceServersFor } from './turn.ts';
 
@@ -36,7 +36,8 @@ export interface GameServer {
  * The whole game server: static site + JSON API + WebSocket game protocol.
  * `server/index.ts` starts it; the integration tests start their own instances.
  */
-export function createGameServer(config: ServerConfig = loadConfig()): GameServer {
+/** `reportStore` replaces the file store (a durable service, or a failing store in tests). */
+export function createGameServer(config: ServerConfig = loadConfig(), deps: { reportStore?: ReportStore } = {}): GameServer {
   const cfg = config;
   const L = cfg.limits;
   const DIST = resolve(cfg.staticDir);
@@ -44,7 +45,7 @@ export function createGameServer(config: ServerConfig = loadConfig()): GameServe
   const roomSerial = new WeakMap<Room, number>();
   let serial = 0;
   const leaderboard = new Leaderboard(resolve(cfg.dataDir, 'leaderboard.json'));
-  const reports = new Reports(resolve(cfg.dataDir, 'reports.jsonl'), cfg.reports.retentionDays);
+  const reports: ReportStore = deps.reportStore ?? new Reports(resolve(cfg.dataDir, 'reports.jsonl'), cfg.reports.retentionDays);
 
   // ---------------------------------------------------------------- metrics (no personal data)
   const loop = monitorEventLoopDelay({ resolution: 10 });
@@ -108,7 +109,8 @@ export function createGameServer(config: ServerConfig = loadConfig()): GameServe
         return json(res, 200, cfg.leaderboardEnabled ? { enabled: true, rows: leaderboard.top(50) } : { enabled: false, rows: [] });
       }
       if (pathname === '/api/reports' && cfg.reports.adminToken && bearer(req) === cfg.reports.adminToken) {
-        return json(res, 200, { reports: reports.list() });
+        void Promise.resolve(reports.list()).then((list) => json(res, 200, { reports: list }), () => json(res, 500, { error: 'reports unavailable' }));
+        return;
       }
       if (pathname === '/api/metrics' && cfg.metricsToken && bearer(req) === cfg.metricsToken) {
         const mem = process.memoryUsage();

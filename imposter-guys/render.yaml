@@ -1,10 +1,17 @@
-# Render blueprint: one web service that runs the game server (and can also serve the site itself).
-# If your service was created by hand (not from this blueprint), set the same environment
-# variables in the Render dashboard: Service -> Environment.
+# Render Blueprint: one web service that runs the game server (and can also serve the site itself).
+#
+# This file lives at imposter-guys/render.yaml, NOT at the repository root. When creating the
+# Blueprint (Render dashboard -> New -> Blueprint), set "Blueprint Path" to imposter-guys/render.yaml.
+# rootDir below makes Render build and run inside imposter-guys/, where package.json is; the build
+# and start commands are relative to that directory.
+#
+# A service created by hand (not from this Blueprint): set Settings -> Build & Deploy ->
+# Root Directory to imposter-guys, and add the environment variables below under Environment.
 services:
   - type: web
     name: imposter-guys
     runtime: node
+    rootDir: imposter-guys
     plan: free
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start

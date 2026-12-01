@@ -116,7 +116,8 @@ export type ClientMsg =
   | { t: 'emote'; kind: string }
   | { t: 'kick'; id: string }
   /** report a player to the moderators (see server/reports.ts) */
-  | { t: 'report'; id: string; reason: 'cheating' | 'offensive-name' | 'harassment' | 'inappropriate-camera' | 'spam' | 'other'; details?: string }
+  /** `rid` identifies one report submission; a retry of the same submission reuses it */
+  | { t: 'report'; id: string; reason: 'cheating' | 'offensive-name' | 'harassment' | 'inappropriate-camera' | 'spam' | 'other'; details?: string; rid: string }
   | { t: 'signal'; to: string; data: unknown }
   | { t: 'leave' };
 
@@ -127,8 +128,13 @@ export type ServerMsg =
   | { t: 'signal'; from: string; data: unknown }
   | { t: 'emote'; from: string; kind: string }
   | { t: 'bye'; reason: string }
-  /** a friendly, non-error message (e.g. a report was received) */
+  /** the outcome of a report, sent only after storage answered */
+  | { t: 'reportResult'; rid: string; target: string; reason: string; ok: boolean; retryable: boolean; code: ReportCode; msg: string }
+  /** a friendly, non-error message */
   | { t: 'notice'; msg: string };
+
+/** Outcome of a report: saved, or why not (retryable: failed, busy). */
+export type ReportCode = 'saved' | 'failed' | 'busy' | 'limit' | 'attempts' | 'gone';
 
 export interface RTCIceServerLike { urls: string | string[]; username?: string; credential?: string }
 

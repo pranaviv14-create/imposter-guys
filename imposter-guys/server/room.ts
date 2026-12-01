@@ -2,7 +2,7 @@ import { sanitizeLook } from '../shared/cosmetics.ts';
 import { pickImposters, scoreRound } from '../shared/scoring.ts';
 import {
   DEFAULT_SETTINGS, MAX_ONLINE_PLAYERS, MIN_PLAYERS, REVEAL_SECS, maxImposters,
-  type ChatLine, type ClientMsg, type Clue, type Look, type Phase, type PublicState, type RoomSettings, type RoundResult, type ServerMsg,
+  type ChatLine, type ClientMsg, type ReportCode, type Clue, type Look, type Phase, type PublicState, type RoomSettings, type RoundResult, type ServerMsg,
 } from '../shared/types.ts';
 import { cleanText, clueGivesAwayWord, hintFor, pickWord, shuffle } from '../shared/words.ts';
 
@@ -37,7 +37,7 @@ export interface RoomHooks {
   /** multiplies every phase timer (used by slow automated test machines) */
   timeScale?: number;
   /** a player reported another one (see server/reports.ts) */
-  onReport?: (room: Room, report: { reporter: Member; target: Member; reason: string; details: string; recentChat: string[] }) => void;
+  onReport?: (room: Room, report: { reporter: Member; target: Member; reason: string; details: string; recentChat: string[] }) => { ok: boolean } | Promise<{ ok: boolean }>;
 }
 
 /** WebSocket close codes the client understands. */
@@ -90,7 +90,17 @@ export class Room {
   private closed = false;
   /** seats (tokens) and devices (profiles) the host removed: they can't come straight back into this room */
   private banned = new Set<string>();
+  /** saved reports per player (the quota counts only reports that were actually stored) */
   private reportsBy = new Map<string, number>();
+  /** every report attempt per player, saved or not, so failures can't hammer storage */
+  private reportAttempts = new Map<string, number>();
+  private reportInFlight = new Set<string>();
+  /**
+   * Report submissions per player, by request id, for the life of this room: a retry of a saved
+   * submission gets the saved answer again (no second write, no extra quota); a retry while the
+   * write is running starts no second write. Bounded: the newest REPORT_IDS_KEPT ids per player.
+   */
+  private reportReqs = new Map<string, Map<string, { state: 'saving' | 'saved' | 'failed'; target: string; targetName: string; reason: string }>>();
 
   constructor(public code: string, private hooks: RoomHooks) {}
 
@@ -304,17 +314,9 @@ export class Room {
         this.remove(target, 'The host removed you from the room.');
         return;
       }
-      case 'report': {
-        const target = this.get(msg.id);
-        if (!target || target === m) return;
-        const n = this.reportsBy.get(m.id) ?? 0;
-        if (n >= 5) return this.err(m, 'reports', "You've sent the maximum number of reports for this room.");
-        this.reportsBy.set(m.id, n + 1);
-        const recentChat = this.chat.filter((c) => c.from === target.id).slice(-5).map((c) => c.text);
-        this.hooks.onReport?.(this, { reporter: m, target, reason: msg.reason, details: cleanText(msg.details, 200), recentChat });
-        m.send?.({ t: 'notice', msg: `Thanks — your report about ${target.name} was sent to the moderators.` });
+      case 'report':
+        void this.report(m, msg.id, msg.reason, msg.details, msg.rid);
         return;
-      }
       case 'signal': {
         // WebRTC signalling relay — strictly between two members of this same room
         const target = this.get(String(msg.to));
@@ -340,6 +342,54 @@ export class Room {
       voteSecs: clampInt(raw?.voteSecs, 10, 120, this.settings.voteSecs),
       hints: clampInt(raw?.hints, 0, 2, this.settings.hints),
     };
+  }
+
+  /** Most saved reports one player can send per room, most attempts (saved or failed), and request ids remembered per player. */
+  static readonly REPORTS_PER_PLAYER = 5;
+  static readonly REPORT_ATTEMPTS_PER_PLAYER = 10;
+  static readonly REPORT_IDS_KEPT = 20;
+
+  /**
+   * Stores a report and tells the reporter the real outcome, echoing their request id.
+   * The success answer is sent only after storage confirms the write. Every path answers,
+   * so the reporter's screen never waits forever.
+   */
+  private async report(m: Member, targetId: string, reason: string, details: string | undefined, rid: string) {
+    const answer = (code: ReportCode, msg: string, target = targetId, why = reason) =>
+      m.send?.({ t: 'reportResult', rid, target, reason: why, ok: code === 'saved', retryable: code === 'failed' || code === 'busy', code, msg });
+    if (!this.hooks.onReport) return answer('failed', 'Reports are not available right now.');
+    const reqs = this.reportReqs.get(m.id) ?? new Map();
+    this.reportReqs.set(m.id, reqs);
+    const known = reqs.get(rid);
+    // an already saved submission: same answer again, nothing written, no quota used
+    if (known?.state === 'saved') return answer('saved', `Thanks — your report about ${known.targetName} was sent to the moderators.`, known.target, known.reason);
+    // the same submission is still being written: don't start a second write; its result will be sent when it finishes
+    if (known?.state === 'saving') return;
+    const target = this.get(targetId);
+    if (!target || target === m) return answer('gone', "That player isn't in the room any more, so the report wasn't sent.");
+    if ((this.reportsBy.get(m.id) ?? 0) >= Room.REPORTS_PER_PLAYER) return answer('limit', "You've sent the maximum number of reports for this room.");
+    if ((this.reportAttempts.get(m.id) ?? 0) >= Room.REPORT_ATTEMPTS_PER_PLAYER) return answer('attempts', "Reports can't be sent right now. Please try again later.");
+    if (this.reportInFlight.has(m.id)) return answer('busy', 'Your previous report is still being sent. Please try again in a moment.');
+    this.reportAttempts.set(m.id, (this.reportAttempts.get(m.id) ?? 0) + 1);
+    this.reportInFlight.add(m.id);
+    const entry = { state: 'saving' as 'saving' | 'saved' | 'failed', target: target.id, targetName: target.name, reason };
+    reqs.delete(rid);
+    reqs.set(rid, entry);
+    while (reqs.size > Room.REPORT_IDS_KEPT) reqs.delete(reqs.keys().next().value!);
+    let saved = false;
+    try {
+      const recentChat = this.chat.filter((c) => c.from === target.id).slice(-5).map((c) => c.text);
+      saved = (await this.hooks.onReport(this, { reporter: m, target, reason, details: cleanText(details, 200), recentChat })).ok;
+    } catch {
+      saved = false;
+    } finally {
+      this.reportInFlight.delete(m.id);
+    }
+    entry.state = saved ? 'saved' : 'failed';
+    // m.send is whichever socket owns the seat now, so a reconnected player still gets the answer
+    if (!saved) return answer('failed', "Your report couldn't be sent. Please try again.", target.id);
+    this.reportsBy.set(m.id, (this.reportsBy.get(m.id) ?? 0) + 1);
+    answer('saved', `Thanks — your report about ${target.name} was sent to the moderators.`, target.id);
   }
 
   private err(m: Member, code: string, msg: string) { m.send?.({ t: 'error', code, msg }); }

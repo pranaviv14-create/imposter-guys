@@ -612,6 +612,38 @@ const REASON_TEXT: Record<(typeof REPORT_REASONS)[number], string> = {
 function PlayerSafety({ s, id, name, onClose }: { s: PublicState; id: string; name: string; onClose: () => void }) {
   const mod = useStore(moderationStore);
   const [reporting, setReporting] = useState(false);
+  // the report flow: pick a reason -> sending -> the server's answer for THIS submission (matched by request id).
+  // A dropped connection or a missing answer ends "Sending…" and keeps the reason; Retry reuses the same id,
+  // so the server never stores the same report twice.
+  type Reason = (typeof REPORT_REASONS)[number];
+  type ReportUi = { rid: string; reason: Reason; status: 'sending' | 'failed' | 'sent' | 'blocked'; msg?: string };
+  const [report, setReport] = useState<ReportUi | null>(null);
+  const online = useStore(netStore).status === 'online';
+  const pending = useRef<ReportUi | null>(null);
+  pending.current = report;
+  useEffect(() => { const off = net.on((m) => {
+    if (m.t !== 'reportResult' || m.rid !== pending.current?.rid) return; // a late answer to another submission is ignored
+    setReport((r) => (r && r.rid === m.rid ? { ...r, status: m.ok ? 'sent' : m.retryable ? 'failed' : 'blocked', msg: m.msg } : r));
+    if (m.ok) setReporting(false);
+  }); return () => { off(); }; }, [id]);
+  // the connection dropped while sending: stop waiting, keep the reason, retry once we're back
+  useEffect(() => {
+    if (!online && report?.status === 'sending') setReport({ ...report, status: 'failed', msg: 'Connection lost before the report was confirmed. Retry when you are back online.' });
+  }, [online, report]);
+  // no answer in time
+  useEffect(() => {
+    if (report?.status !== 'sending') return;
+    const rid = report.rid;
+    const t = setTimeout(() => setReport((r) => (r && r.rid === rid && r.status === 'sending' ? { ...r, status: 'failed', msg: 'No answer from the server yet. Retry to make sure it was sent.' } : r)), 15_000);
+    return () => clearTimeout(t);
+  }, [report?.rid, report?.status]);
+  const newRid = () => `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  /** a new reason is a new submission; Retry resends the same submission (same request id) */
+  const sendReport = (reason: Reason, rid = newRid()) => {
+    if (netStore.get().status !== 'online') return;
+    setReport({ rid, reason, status: 'sending' });
+    net.send({ t: 'report', id, reason, rid });
+  };
   const [confirmKick, setConfirmKick] = useState(false);
   const muted = mod.muted.includes(id);
   const blocked = mod.blocked.includes(id);
@@ -626,10 +658,24 @@ function PlayerSafety({ s, id, name, onClose }: { s: PublicState; id: string; na
       </div>
       {blocked && <p className="muted fine">Blocked: you won't hear {name}, see their chat or their camera. Only you are affected.</p>}
       {reporting && (
-        <div className="row wrap" role="group" aria-label="Report reason">
-          {REPORT_REASONS.map((r) => <Btn key={r} size="small" color="yellow" onClick={() => { net.send({ t: 'report', id, reason: r }); setReporting(false); }}>{REASON_TEXT[r]}</Btn>)}
+        <div className="row wrap" role="group" aria-label="Report reason" data-testid="report-reasons">
+          {REPORT_REASONS.map((r) => (
+            <Btn key={r} size="small" color={report?.reason === r ? 'pink' : 'yellow'} id={`report-${r}`} disabled={!online || report?.status === 'sending'} onClick={() => sendReport(r)}>
+              {REASON_TEXT[r]}
+            </Btn>
+          ))}
         </div>
       )}
+      {reporting && !online && report?.status !== 'failed' && <p className="muted fine" data-testid="report-offline">Reconnecting… reports can be sent once you're back online.</p>}
+      {report?.status === 'sending' && <p className="muted fine" data-testid="report-status">Sending your report…</p>}
+      {report?.status === 'failed' && (
+        <div className="row wrap" data-testid="report-status">
+          <span className="grow muted" style={{ color: 'var(--red)' }}>{report.msg} ({REASON_TEXT[report.reason]})</span>
+          <Btn size="small" color="pink" id="retry-report" disabled={!online} onClick={() => sendReport(report.reason, report.rid)}>{online ? 'Retry' : 'Waiting for connection…'}</Btn>
+        </div>
+      )}
+      {report?.status === 'blocked' && <p className="muted fine" data-testid="report-status">{report.msg}</p>}
+      {report?.status === 'sent' && <p className="muted fine" data-testid="report-status">✓ {report.msg}</p>}
       {confirmKick && (
         <div className="row wrap">
           <span className="grow muted">Remove {name}? They can't come back into this room.</span>

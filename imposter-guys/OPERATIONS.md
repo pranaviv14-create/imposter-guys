@@ -3,6 +3,39 @@
 How to run the game server safely: settings, moderation, the leaderboard, capacity testing,
 and what still has to happen before rooms are opened to the public.
 
+## Staging setup
+
+Two services: the game server (Render) and the website (Vercel). Use your own staging addresses;
+the ones below are examples of the exact form required.
+
+**Game server (Render).** Create it from the Blueprint (Blueprint Path `imposter-guys/render.yaml`),
+or by hand with Root Directory `imposter-guys`. Then set, under Environment:
+
+| Variable | Value |
+| --- | --- |
+| `NODE_VERSION` | `24` |
+| `ALLOWED_ORIGINS` | the website's exact origin: scheme + host, no path, no trailing slash, e.g. `https://imposter-guys-staging.vercel.app` (comma-separate several, e.g. a preview domain) |
+| `TRUST_PROXY_HOPS` | `1` |
+| `LEADERBOARD_ENABLED` | `0` |
+| `REPORTS_ADMIN_TOKEN` | a long random string (to read reports) |
+| `TURN_SECRET`, `TURN_URLS` | optional, from your TURN provider |
+
+Check it: `https://YOUR-STAGING-SERVER/api/health` must return `{"ok":true,"service":"imposter-guys",...}`.
+
+**Website (Vercel).** Root Directory `imposter-guys`, and the environment variable:
+
+| Variable | Value |
+| --- | --- |
+| `VITE_SERVER_URL` | the staging game server's HTTPS address, no trailing slash, e.g. `https://imposter-guys-staging.onrender.com` |
+
+`VITE_SERVER_URL` is built into the site, so redeploy the website after changing it. The two values
+must match each other. If `ALLOWED_ORIGINS` does not contain the website's origin exactly, the
+browser's game connection is refused. If `VITE_SERVER_URL` is wrong, the site keeps showing
+"Waking up the game server".
+
+Before pointing real players at it, run the smoke test against staging:
+`SMOKE_URL=https://imposter-guys-staging.onrender.com npm run smoke`.
+
 ## Server configuration
 
 Every setting is an environment variable with a safe default (`server/config.ts`), so
@@ -76,7 +109,42 @@ Lines older than `REPORT_RETENTION_DAYS` (default 30) are deleted on startup and
 curl -H "Authorization: Bearer $REPORTS_ADMIN_TOKEN" https://YOUR-SERVER/api/reports
 ```
 
-Without the token the endpoint does not exist (404). On a free host the file is lost when the
+Without the token the endpoint does not exist (404).
+
+**A report is confirmed only after it is saved.** The player sees "Thanks, your report was sent"
+only once the store has confirmed the write. If saving fails they get "couldn't be sent" with a
+Retry button, and their chosen reason stays selected. A failed attempt does not count towards
+the 5 reports per player per room. Each player gets at most 10 attempts per room, saved or not,
+so repeated failures can't hammer storage.
+
+**Each report submission has a request id**, which a retry reuses, and the server echoes it in
+its answer. Within a live room:
+- If the report was already saved, a retry gets the saved answer again: nothing is written and no quota is used.
+- If it is still being written, a retry starts no second write.
+- If the write failed, retrying writes again, within the attempt limit.
+
+The server remembers the last 20 ids per player, for as long as the room exists. In the
+browser, the reason buttons are disabled while the connection is down. If the connection
+drops before an answer arrives, or no answer comes within 15 seconds, the card keeps the
+chosen reason and offers Retry once the connection is back. If the reported player has left,
+the answer says so and the card stops waiting. The store sits behind a small interface
+(`ReportStore` in `server/reports.ts`), so a durable service can replace the file without
+touching the game.
+
+**Testing the report flow in a browser:** start a normal server and one whose report storage
+fails, then run the test:
+
+```bash
+DATA_DIR=/tmp/ig-ok npm start &
+echo x > /tmp/ig-broken; PORT=8794 DATA_DIR=/tmp/ig-broken npm start &
+FAIL_BASE=http://localhost:8794 REPORTS_FILE=/tmp/ig-ok/reports.jsonl node tests/report-flow.mjs
+```
+
+The file store is for local use and staging only. **Before public rooms open you need:**
+1. Durable report storage: a database or a moderation service. Free hosts wipe the file on every redeploy or restart.
+2. A moderator review process: who reads reports, how often, and what actions they take (warn, remove, ban).
+
+No storage service is configured in this repository. On a free host the file is lost when the
 service is redeployed or restarted. Before public rooms, send reports to durable storage or
 forward them to a moderation inbox.
 

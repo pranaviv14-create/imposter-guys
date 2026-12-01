@@ -244,8 +244,9 @@ test('report: reaches the report store with minimal data; admin endpoint needs t
   await b.hello('join', w.t === 'welcome' ? w.code : '', 'Rude');
   b.send({ t: 'chat', text: 'something rude' });
   await a.waitFor((m) => m.t === 'state' && m.s.chat.length > 0);
-  a.send({ t: 'report', id: b.id, reason: 'harassment' });
-  await a.waitFor((m) => m.t === 'notice');
+  a.send({ t: 'report', id: b.id, reason: 'harassment' , rid: `t1-${Math.random()}` });
+  const done = await a.waitFor((m) => m.t === 'reportResult');
+  assert.ok(done.t === 'reportResult' && done.ok, 'success is confirmed after the write');
   const fetchJson = (auth?: string) => new Promise<{ status: number; body: string }>((ok) => {
     const req = request({ host: '127.0.0.1', port: p, path: '/api/reports', headers: auth ? { authorization: `Bearer ${auth}` } : {} }, (res) => {
       let body = ''; res.on('data', (d) => { body += d; }); res.on('end', () => ok({ status: res.statusCode ?? 0, body }));
@@ -272,4 +273,197 @@ test('TURN: short-lived credentials are minted per player from the shared secret
   const { createHmac } = await import('node:crypto');
   assert.equal(turn.credential, createHmac('sha1', 's3cret').update(String(turn.username)).digest('base64'));
   assert.notEqual(iceServersFor(cfg)[1].username, iceServersFor(cfg)[1].username, 'each player gets their own credential');
+});
+
+/** A report store that fails the first `failures` writes, then saves. */
+function flakyStore(failures: number) {
+  const saved: unknown[] = [];
+  let calls = 0;
+  return {
+    saved,
+    get calls() { return calls; },
+    add(r: unknown) { calls++; if (calls <= failures) return { ok: false as const, error: 'disk full' }; saved.push(r); return { ok: true as const }; },
+    list() { return saved as never[]; },
+  };
+}
+
+async function reportRoom(store: ReturnType<typeof flakyStore>) {
+  const g = createGameServer(loadConfig({ DATA_DIR: mkdtempSync(join(tmpdir(), 'ig-rf-')) } as NodeJS.ProcessEnv), { reportStore: store });
+  const p = await g.listen(0);
+  const a = new Client(p); const b = new Client(p); clients.push(a, b);
+  const w = await a.hello('create', undefined, 'Reporter');
+  await b.hello('join', w.t === 'welcome' ? w.code : '', 'Target');
+  return { g, a, b };
+}
+
+test('report storage failure: no success notice, a retryable error, and retry works without using the quota', async () => {
+  const store = flakyStore(2);
+  const { g, a, b } = await reportRoom(store);
+  a.inbox.length = 0;
+  a.send({ t: 'report', id: b.id, reason: 'cheating' , rid: `t2-${Math.random()}` });
+  const r1 = await a.waitFor((m) => m.t === 'reportResult');
+  assert.ok(r1.t === 'reportResult' && !r1.ok && r1.retryable, 'failure is reported as retryable');
+  assert.equal(r1.t === 'reportResult' && r1.reason, 'cheating', 'the chosen reason is echoed back so the UI can keep it');
+  a.send({ t: 'report', id: b.id, reason: 'cheating' , rid: `t3-${Math.random()}` });
+  const r2 = await a.waitFor((m) => m.t === 'reportResult');
+  assert.ok(r2.t === 'reportResult' && !r2.ok && r2.retryable);
+  assert.ok(!a.inbox.some((m) => (m.t === 'reportResult' && m.ok) || m.t === 'notice'), 'no success notice while nothing was saved');
+  // retry succeeds
+  a.send({ t: 'report', id: b.id, reason: 'cheating' , rid: `t4-${Math.random()}` });
+  const r3 = await a.waitFor((m) => m.t === 'reportResult');
+  assert.ok(r3.t === 'reportResult' && r3.ok);
+  assert.equal(store.saved.length, 1);
+  // the two failures did not use up the quota: 4 more saved reports are still allowed (5 in total)
+  for (let i = 0; i < 4; i++) {
+    a.send({ t: 'report', id: b.id, reason: 'spam' , rid: `t5-${Math.random()}` });
+    const r = await a.waitFor((m) => m.t === 'reportResult');
+    assert.ok(r.t === 'reportResult' && r.ok, `saved report ${i + 2} of 5`);
+  }
+  a.send({ t: 'report', id: b.id, reason: 'spam' , rid: `t6-${Math.random()}` });
+  const over = await a.waitFor((m) => m.t === 'reportResult');
+  assert.ok(over.t === 'reportResult' && !over.ok && !over.retryable, 'the 6th saved report is refused');
+  assert.equal(store.saved.length, 5);
+  await g.close();
+});
+
+test('report attempt limit: repeated storage failures stop after 10 attempts', async () => {
+  const store = flakyStore(Infinity);
+  const { g, a, b } = await reportRoom(store);
+  for (let i = 0; i < 10; i++) {
+    a.send({ t: 'report', id: b.id, reason: 'other' , rid: `t7-${Math.random()}` });
+    const r = await a.waitFor((m) => m.t === 'reportResult');
+    assert.ok(r.t === 'reportResult' && !r.ok && r.retryable);
+  }
+  a.send({ t: 'report', id: b.id, reason: 'other' , rid: `t8-${Math.random()}` });
+  const last = await a.waitFor((m) => m.t === 'reportResult');
+  assert.ok(last.t === 'reportResult' && !last.ok && !last.retryable, 'no longer retryable');
+  assert.equal(store.calls, 10, 'storage was not called again after the limit');
+  await g.close();
+});
+
+test('file store: a failed write returns ok:false and nothing is claimed as saved', async () => {
+  const { Reports } = await import('../server/reports.ts');
+  const { writeFileSync } = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'ig-fs-'));
+  writeFileSync(join(dir, 'not-a-dir'), 'x');
+  const broken = new Reports(join(dir, 'not-a-dir', 'reports.jsonl'), 30); // parent is a file: every write fails
+  const rec = { at: new Date().toISOString(), room: 'ABCDE', reporter: { id: 'p1', name: 'A' }, target: { id: 'p2', name: 'B' }, reason: 'spam', details: '', recentChat: [] };
+  assert.deepEqual(broken.add(rec), { ok: false, error: 'storage' });
+  const good = new Reports(join(dir, 'ok', 'reports.jsonl'), 30);
+  assert.deepEqual(good.add(rec), { ok: true });
+  assert.equal(good.list().length, 1);
+});
+
+/** A report store whose writes take `ms` and can be told to fail. */
+function slowStore(ms: number) {
+  const saved: unknown[] = [];
+  let calls = 0;
+  let failNext = 0;
+  return {
+    saved,
+    get calls() { return calls; },
+    failTimes(n: number) { failNext = n; },
+    async add(r: unknown) {
+      calls++;
+      await new Promise((ok) => setTimeout(ok, ms));
+      if (failNext > 0) { failNext--; return { ok: false as const, error: 'disk' }; }
+      saved.push(r);
+      return { ok: true as const };
+    },
+    list() { return saved as never[]; },
+  };
+}
+
+async function reportRoom2(store: ReturnType<typeof slowStore>) {
+  const g = createGameServer(loadConfig({ DATA_DIR: mkdtempSync(join(tmpdir(), 'ig-rid-')) } as NodeJS.ProcessEnv), { reportStore: store });
+  const p = await g.listen(0);
+  const tok = token();
+  const a = new Client(p); const b = new Client(p); clients.push(a, b);
+  const w = await a.hello('create', undefined, 'Reporter', tok);
+  const code = w.t === 'welcome' ? w.code : '';
+  await b.hello('join', code, 'Target');
+  return { g, p, a, b, tok, code };
+}
+const resultFor = (c: Client, rid: string) => c.waitFor((m) => m.t === 'reportResult' && m.rid === rid, 5000);
+
+test('lost acknowledgment: the write succeeds, the socket drops, the retry with the same id returns the saved result without writing again', async () => {
+  const store = slowStore(150);
+  const { g, p, a, b, tok, code } = await reportRoom2(store);
+  a.send({ t: 'report', id: b.id, reason: 'harassment', rid: 'rid-lost' });
+  a.ws.terminate(); // gone before the answer arrives
+  await new Promise((r) => setTimeout(r, 300)); // the write finishes meanwhile
+  assert.equal(store.saved.length, 1);
+  const a2 = new Client(p); clients.push(a2);
+  await a2.hello('join', code, 'Reporter', tok); // same seat
+  a2.send({ t: 'report', id: b.id, reason: 'harassment', rid: 'rid-lost' });
+  const again = await resultFor(a2, 'rid-lost');
+  assert.ok(again.t === 'reportResult' && again.ok && again.code === 'saved');
+  assert.equal(store.calls, 1, 'no second write');
+  assert.equal(store.saved.length, 1);
+  // the retry didn't use another quota slot: 4 more new reports are still allowed (5 in total)
+  for (let i = 0; i < 4; i++) {
+    a2.send({ t: 'report', id: b.id, reason: 'spam', rid: `more-${i}` });
+    const r = await resultFor(a2, `more-${i}`);
+    assert.ok(r.t === 'reportResult' && r.ok, `report ${i + 2} of 5`);
+  }
+  a2.send({ t: 'report', id: b.id, reason: 'spam', rid: 'sixth' });
+  const sixth = await resultFor(a2, 'sixth');
+  assert.equal(sixth.t === 'reportResult' && sixth.code, 'limit');
+  await g.close();
+});
+
+test('the same submission sent twice while it is being written starts only one write', async () => {
+  const store = slowStore(200);
+  const { g, a, b } = await reportRoom2(store);
+  a.send({ t: 'report', id: b.id, reason: 'cheating', rid: 'dup' });
+  a.send({ t: 'report', id: b.id, reason: 'cheating', rid: 'dup' });
+  const r = await resultFor(a, 'dup');
+  assert.ok(r.t === 'reportResult' && r.ok);
+  await new Promise((ok) => setTimeout(ok, 300));
+  assert.equal(store.calls, 1);
+  assert.equal(a.inbox.filter((m) => m.t === 'reportResult' && m.rid === 'dup').length, 0, 'exactly one answer');
+  // a different submission while one is running gets a clear, retryable "busy"
+  a.send({ t: 'report', id: b.id, reason: 'spam', rid: 'first' });
+  a.send({ t: 'report', id: b.id, reason: 'spam', rid: 'second' });
+  const busy = await resultFor(a, 'second');
+  assert.ok(busy.t === 'reportResult' && busy.code === 'busy' && busy.retryable);
+  await resultFor(a, 'first');
+  await g.close();
+});
+
+test('failed write: retrying the same submission saves it once; retrying again does not write again', async () => {
+  const store = slowStore(20);
+  store.failTimes(1);
+  const { g, a, b } = await reportRoom2(store);
+  a.send({ t: 'report', id: b.id, reason: 'other', rid: 'retry-me' });
+  const r1 = await resultFor(a, 'retry-me');
+  assert.ok(r1.t === 'reportResult' && !r1.ok && r1.retryable && r1.code === 'failed');
+  a.send({ t: 'report', id: b.id, reason: 'other', rid: 'retry-me' });
+  const r2 = await resultFor(a, 'retry-me');
+  assert.ok(r2.t === 'reportResult' && r2.ok);
+  a.send({ t: 'report', id: b.id, reason: 'other', rid: 'retry-me' });
+  const r3 = await resultFor(a, 'retry-me');
+  assert.ok(r3.t === 'reportResult' && r3.ok);
+  assert.equal(store.calls, 2, 'one failed write + one successful write, nothing more');
+  assert.equal(store.saved.length, 1);
+  await g.close();
+});
+
+test('report about a player who has left gets a clear, final answer', async () => {
+  const store = slowStore(10);
+  const { g, a, b } = await reportRoom2(store);
+  const bid = b.id;
+  b.send({ t: 'leave' });
+  await a.waitFor((m) => m.t === 'state' && !m.s.players.some((x) => x.id === bid));
+  a.send({ t: 'report', id: bid, reason: 'spam', rid: 'late' });
+  const r = await resultFor(a, 'late');
+  assert.ok(r.t === 'reportResult' && !r.ok && !r.retryable && r.code === 'gone');
+  assert.equal(store.calls, 0);
+  await g.close();
+});
+
+test('a report without a request id is rejected at the boundary', async () => {
+  const { parseClientMsg } = await import('../shared/validate.ts');
+  assert.equal(parseClientMsg({ t: 'report', id: 'p1', reason: 'spam' }), null);
+  assert.ok(parseClientMsg({ t: 'report', id: 'p1', reason: 'spam', rid: 'r1' }));
 });
