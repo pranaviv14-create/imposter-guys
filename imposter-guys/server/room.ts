@@ -32,6 +32,8 @@ export interface Member {
 export interface RoomHooks {
   onEmpty: (room: Room) => void;
   onResult: (room: Room, result: RoundResult, members: Member[]) => void;
+  /** a disconnected player's seat was given up after the grace period (metrics) */
+  onDropped?: (room: Room) => void;
   /** grace periods (ms) before a disconnected player is removed */
   dropLobbyMs?: number;
   dropGameMs?: number;
@@ -163,7 +165,7 @@ export class Room {
     m.micOn = false;
     if (m.dropTimer) clearTimeout(m.dropTimer);
     const grace = this.phase === 'lobby' ? this.hooks.dropLobbyMs ?? 20_000 : this.hooks.dropGameMs ?? 60_000;
-    m.dropTimer = setTimeout(() => this.remove(m, null), grace);
+    m.dropTimer = setTimeout(() => { this.hooks.onDropped?.(this); this.remove(m, null); }, grace);
     this.reassignHost();
     // don't let an absent player stall the table
     if (this.phase === 'clues' && this.turnOrder[this.turnIndex] === m.id && this.deadline) {
