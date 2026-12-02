@@ -97,6 +97,13 @@ export function OnlineSetup() {
     net.connect('queue');
   };
   const cancelQueue = () => { click(); net.leave(); setBusy(false); };
+  // leaving the page (tab closed, back button, another page) while waiting cancels at once;
+  // without this the server only notices at its next heartbeat (about 10-20 s behind a proxy)
+  useEffect(() => {
+    const bail = () => { if (netStore.get().status === 'queued') net.leave(); };
+    window.addEventListener('pagehide', bail);
+    return () => { window.removeEventListener('pagehide', bail); bail(); };
+  }, []);
   const waiting = busy && netState.status === 'queued';
 
   return (
