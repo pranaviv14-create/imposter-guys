@@ -5,19 +5,21 @@
   "type": "module",
   "scripts": {
     "dev": "concurrently -k \"tsx watch server/index.ts\" \"vite\"",
-    "build": "tsc --noEmit && vite build && node scripts/compress.mjs && esbuild server/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/index.mjs",
+    "build": "tsc --noEmit && vite build && node scripts/compress.mjs && esbuild server/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/index.mjs && esbuild server/db-cli.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/db.mjs",
     "start": "node dist-server/index.mjs",
     "test": "tsx --test --test-force-exit tests/*.test.ts",
     "test:e2e": "node tests/e2e.mjs",
     "build:client": "vite build",
     "smoke": "node scripts/smoke.mjs",
     "loadtest:staging": "node scripts/loadtest.mjs",
-    "test:browser": "node tests/exit-media.mjs"
+    "test:browser": "node tests/exit-media.mjs",
+    "db": "node dist-server/db.mjs"
   },
   "dependencies": {
     "@fontsource-variable/nunito": "^5.3.0",
     "@fontsource/titan-one": "^5.3.0",
     "@mediapipe/tasks-vision": "^1.2.3",
+    "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.187.0",
@@ -25,12 +27,14 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.187.0",
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.3.0",
     "concurrently": "^10.0.7",
+    "embedded-postgres": "18.7.0-beta.19",
     "esbuild": "^0.28.2",
     "playwright": "1.63.0",
     "tsx": "^4.23.15",
