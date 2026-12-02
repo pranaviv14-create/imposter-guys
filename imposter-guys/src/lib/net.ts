@@ -53,7 +53,9 @@ export function wakeServer(): Promise<boolean> {
 }
 
 export interface NetState {
-  status: 'idle' | 'connecting' | 'online' | 'reconnecting' | 'error';
+  status: 'idle' | 'connecting' | 'queued' | 'online' | 'reconnecting' | 'error';
+  /** Play Now: players waiting and the room size, while status is 'queued' */
+  queue?: { waiting: number; size: number };
   error?: string;
   state: PublicState | null;
   myId: string | null;
@@ -65,7 +67,7 @@ export const netStore = createStore<NetState>({ status: 'idle', state: null, myI
 type Listener = (m: ServerMsg) => void;
 
 /** Session identity is per browser tab (sessionStorage) so a refresh resumes the same seat. */
-function session(): { token: string; code?: string } {
+function session(): { token: string; code?: string; pub?: boolean } {
   try {
     const raw = sessionStorage.getItem('ig.session');
     if (raw) return JSON.parse(raw);
@@ -74,21 +76,26 @@ function session(): { token: string; code?: string } {
   saveSession(s);
   return s;
 }
-function saveSession(s: { token: string; code?: string }) { try { sessionStorage.setItem('ig.session', JSON.stringify(s)); } catch { /* ignore */ } }
+function saveSession(s: { token: string; code?: string; pub?: boolean }) { try { sessionStorage.setItem('ig.session', JSON.stringify(s)); } catch { /* ignore */ } }
 export function savedRoomCode(): string | undefined { return session().code; }
+/** this tab's room came from Play Now (strangers): camera and mic stay off on entry */
+export function isPublicSession(): boolean { return session().pub === true; }
 
 class Net {
   private ws: WebSocket | null = null;
   private listeners = new Set<Listener>();
   private retry = 0;
   private retryTimer = 0;
-  private wanted: { action: 'create' | 'join'; code?: string } | null = null;
+  private wanted: { action: 'create' | 'join' | 'queue'; code?: string } | null = null;
+  private viaQueue = false;
   ice: RTCIceServerLike[] = [];
 
   on(f: Listener) { this.listeners.add(f); return () => this.listeners.delete(f); }
 
-  connect(action: 'create' | 'join', code?: string) {
+  connect(action: 'create' | 'join' | 'queue', code?: string) {
     this.close(false);
+    // a resumed seat (join to the saved code) keeps its Play Now mark through session().pub
+    this.viaQueue = action === 'queue';
     this.wanted = { action, code: code?.toUpperCase() };
     netStore.set({ status: 'connecting', state: null, myId: null, skew: 0 });
     this.open();
@@ -153,8 +160,8 @@ class Net {
         serverStore.set({ state: 'ready', since: Date.now() });
         this.ice = m.ice;
         this.wanted = { action: 'join', code: m.code }; // from now on we only ever re-join this room
-        saveSession({ token: session().token, code: m.code });
-        netStore.set({ ...st, status: 'online', myId: m.id, error: undefined });
+        saveSession({ token: session().token, code: m.code, pub: this.viaQueue || (session().code === m.code && session().pub === true) });
+        netStore.set({ ...st, status: 'online', myId: m.id, error: undefined, queue: undefined });
         break;
       case 'state':
         netStore.set({ ...netStore.get(), state: m.s, skew: m.s.serverNow - Date.now() });
@@ -167,6 +174,9 @@ class Net {
           saveSession({ token: session().token });
           netStore.set({ status: 'error', error: m.msg, state: null, myId: null, skew: 0 });
         } else toast(m.msg, 'error');
+        break;
+      case 'queued':
+        netStore.set({ ...st, status: 'queued', queue: { waiting: m.waiting, size: m.size }, error: undefined });
         break;
       case 'notice':
         toast(m.msg, 'good');

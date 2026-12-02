@@ -56,6 +56,8 @@ export interface ServerConfig {
   databaseSsl: string;
   /** the deployed git revision, shown in /api/health so staging and production can be told apart */
   release: string;
+  /** Play Now (public matchmaking). Off unless MATCHMAKING_ENABLED is set. */
+  matchmaking: { enabled: boolean; roomSize: number; cap: number };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
@@ -97,5 +99,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     databaseSsl: env.DATABASE_SSL ?? '',
     // Render sets RENDER_GIT_COMMIT on every deploy
     release: (env.RELEASE ?? env.RENDER_GIT_COMMIT ?? '').slice(0, 12),
+    matchmaking: {
+      enabled: flag(env.MATCHMAKING_ENABLED),
+      roomSize: Math.min(15, Math.max(2, num(env.MATCHMAKING_ROOM_SIZE, 4))),
+      cap: Math.max(1, num(env.MATCHMAKING_MAX_PLAYERS, 40)),
+    },
   };
 }

@@ -72,6 +72,8 @@ export interface RoundResult {
 
 export interface PublicState {
   code: string;
+  /** a Play Now room (strangers): camera and mic stay off on entry */
+  public: boolean;
   hostId: string;
   phase: Phase;
   round: number;
@@ -97,7 +99,7 @@ export interface PublicState {
 }
 
 export type ClientMsg =
-  | { t: 'hello'; action: 'create' | 'join'; code?: string; token: string; profile: string; name: string; look: Look; settings?: Partial<RoomSettings> }
+  | { t: 'hello'; action: 'create' | 'join' | 'queue'; code?: string; token: string; profile: string; name: string; look: Look; settings?: Partial<RoomSettings> }
   | { t: 'ready'; v: boolean }
   | { t: 'look'; look: Look }
   | { t: 'cam'; on: boolean }
@@ -131,7 +133,9 @@ export type ServerMsg =
   /** the outcome of a report, sent only after storage answered */
   | { t: 'reportResult'; rid: string; target: string; reason: string; ok: boolean; retryable: boolean; code: ReportCode; msg: string }
   /** a friendly, non-error message */
-  | { t: 'notice'; msg: string };
+  | { t: 'notice'; msg: string }
+  /** Play Now: still waiting; `waiting` players are in the queue, a room starts at `size` */
+  | { t: 'queued'; waiting: number; size: number };
 
 /** Outcome of a report: saved, or why not (retryable: failed, busy). */
 export type ReportCode = 'saved' | 'failed' | 'busy' | 'limit' | 'attempts' | 'gone';
