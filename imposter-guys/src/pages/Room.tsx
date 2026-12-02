@@ -5,7 +5,7 @@ import { PhasePill, RoleCard } from '../components/game';
 import { Btn, CamButton, ConnectWait, ColorDot, Icon, SoundButton, Timer, click, useCountdown } from '../components/ui';
 import { sound } from '../lib/audio';
 import { faceCam, faceStore } from '../lib/face';
-import { net, netStore, savedRoomCode } from '../lib/net';
+import { isPublicSession, net, netStore, savedRoomCode } from '../lib/net';
 import { navigate } from '../lib/router';
 import { remoteFaces } from '../lib/rtc';
 import { leaveRoom } from '../lib/roomExit';
@@ -59,7 +59,8 @@ export function Room({ code }: { code: string }) {
       if (savedRoomCode() === code) net.connect('join', code);
       else navigate(`/play/online?join=${code}`, true);
     } else if (st.state && st.state.code !== code) navigate(`/room/${st.state.code}`, true);
-    if (settingsStore.get().camAuto && !faceCam.on) void faceCam.start();
+    // Play Now rooms are with strangers: the camera never switches on by itself there
+    if (settingsStore.get().camAuto && !faceCam.on && !isPublicSession() && !netStore.get().state?.public) void faceCam.start();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

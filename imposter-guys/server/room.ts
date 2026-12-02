@@ -105,6 +105,8 @@ export class Room {
 
   /** unique for every room ever created (codes are reused): reports are keyed by it */
   readonly instance = randomUUID();
+  /** a Play Now room (set by the matchmaker) */
+  isPublic = false;
 
   constructor(public code: string, private hooks: RoomHooks) {}
 
@@ -577,6 +579,7 @@ export class Room {
     const revealAll = this.phase === 'results';
     return {
       code: this.code,
+      public: this.isPublic,
       hostId: this.hostId,
       phase: this.phase,
       round: this.round,

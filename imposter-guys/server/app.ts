@@ -11,6 +11,7 @@ import { Leaderboard } from './leaderboard.ts';
 import { Gauge, TokenBucket, WindowCounter } from './limits.ts';
 import { Reports, type ReportStore } from './reports.ts';
 import { CLOSE, Room, type Member } from './room.ts';
+import { Matchmaker, type QueueEntry } from './matchmaking.ts';
 import { iceServersFor } from './turn.ts';
 
 /** Identifies this server in /api/health, so clients can tell it apart from an HTML page. */
@@ -104,7 +105,7 @@ export function createGameServer(config: ServerConfig = loadConfig(), deps: { re
     }
     if (pathname.startsWith('/api/')) {
       res.setHeader('access-control-allow-origin', '*');
-      if (pathname === '/api/health') return json(res, 200, { ok: true, service: SERVICE, rooms: rooms.size, reportStore: reports.kind ?? 'custom', release: cfg.release || undefined });
+      if (pathname === '/api/health') return json(res, 200, { ok: true, service: SERVICE, rooms: rooms.size, reportStore: reports.kind ?? 'custom', release: cfg.release || undefined, matchmaking: cfg.matchmaking.enabled });
       if (pathname === '/api/leaderboard') {
         return json(res, 200, cfg.leaderboardEnabled ? { enabled: true, rows: leaderboard.top(50) } : { enabled: false, rows: [] });
       }
@@ -118,6 +119,7 @@ export function createGameServer(config: ServerConfig = loadConfig(), deps: { re
         for (const r of rooms.values()) players += r.members.length;
         return json(res, 200, {
           rooms: rooms.size, players, ...stats,
+          matchmaking: { enabled: cfg.matchmaking.enabled, waiting: matchmaker.waiting(), load: matchmaker.load(), cap: cfg.matchmaking.cap, ...matchmaker.stats },
           eventLoopLagMs: { mean: loop.mean / 1e6, p99: loop.percentile(99) / 1e6, max: loop.max / 1e6 },
           memoryMb: { rss: mem.rss / 1048576, heapUsed: mem.heapUsed / 1048576 },
         });
@@ -157,6 +159,28 @@ export function createGameServer(config: ServerConfig = loadConfig(), deps: { re
     }
   });
 
+  // ---------------------------------------------------------------- rooms and Play Now
+  function makeRoom(): Room {
+    const r = new Room(newCode(), {
+      onEmpty: (x) => { rooms.delete(x.code); matchmaker.roomClosed(x); },
+      onResult: (x, result, members) => {
+        if (cfg.leaderboardEnabled) leaderboard.record(result, members, `${roomSerial.get(x)}:${x.round}`);
+      },
+      onReport: (x, rep) => reports.add({
+        at: new Date().toISOString(), room: x.code, roomInstance: x.instance, requestId: rep.requestId,
+        reporter: { id: rep.reporter.id, name: rep.reporter.name }, target: { id: rep.target.id, name: rep.target.name },
+        reason: rep.reason, details: rep.details, recentChat: rep.recentChat,
+      }),
+      timeScale: cfg.timeScale,
+      dropLobbyMs: 20_000 * cfg.timeScale,
+      dropGameMs: 60_000 * cfg.timeScale,
+    });
+    roomSerial.set(r, ++serial);
+    rooms.set(r.code, r);
+    return r;
+  }
+  const matchmaker = new Matchmaker(cfg.matchmaking, () => { const r = makeRoom(); r.isPublic = true; return r; });
+
   // ---------------------------------------------------------------- WebSocket game protocol
   const wss = new WebSocketServer({
     server: http,
@@ -181,6 +205,8 @@ export function createGameServer(config: ServerConfig = loadConfig(), deps: { re
     let authed = false;
     let room: Room | null = null;
     let me: Member | null = null;
+    /** this socket's Play Now queue entry while it waits */
+    let queued: QueueEntry | null = null;
     let alive = true;
     let floods = 0;
     const bucket = new TokenBucket(L.messagesPerSecond, L.messageBurst);
@@ -226,51 +252,61 @@ export function createGameServer(config: ServerConfig = loadConfig(), deps: { re
       if (msg.t === 'hello') {
         if (room) return;
         const refuse = (code: string, text: string) => send({ t: 'error', code, msg: text });
+        const seat = (target: Room): boolean => {
+          const joined = target.join({ token: msg.token, profile: cleanText(msg.profile, 128), name: msg.name, look: msg.look }, send, close);
+          if ('error' in joined) {
+            if (!target.members.length) rooms.delete(target.code);
+            refuse(joined.error, joined.msg);
+            return false;
+          }
+          if (queued) { matchmaker.cancel(msg.token, queued); queued = null; }
+          room = target;
+          me = joined;
+          markAuthed();
+          clearTimeout(helloTimer);
+          send({ t: 'welcome', id: me.id, code: room.code, ice: iceServersFor(cfg.turn) });
+          send({ t: 'state', s: room.viewFor(me) });
+          return true;
+        };
+        if (msg.action === 'queue') {
+          if (!joins.take(ip)) return refuse('limit', 'Too many join attempts from your network. Please wait a few minutes.');
+          // a different tab token on this socket: drop the old entry; the same token keeps its place
+          if (queued && queued.token !== msg.token) matchmaker.cancel(queued.token, queued);
+          const entry: QueueEntry = { token: msg.token, profile: cleanText(msg.profile, 128), name: msg.name, look: msg.look, send, assign: (r) => seat(r) };
+          queued = entry;
+          const res = matchmaker.enqueue(entry);
+          if (res.kind === 'disabled') { queued = null; return refuse('mm-off', "Play Now isn't open yet. Create a room or join one with a code."); }
+          if (res.kind === 'full') { queued = null; return refuse('mm-full', 'Play Now is full right now. Please try again in a few minutes, or create a room and invite friends.'); }
+          if (res.kind === 'seated') { queued = null; seat(res.room); return; }
+          // waiting: keep this connection open without the join timeout
+          markAuthed();
+          clearTimeout(helloTimer);
+          return;
+        }
         let target: Room | undefined;
         if (msg.action === 'create') {
           if (!creates.take(ip)) return refuse('limit', 'Too many new rooms from your network. Please wait a few minutes.');
           if (rooms.size >= L.maxRooms) return refuse('busy', 'The game is very busy right now. Please try again in a few minutes.');
-          const r = new Room(newCode(), {
-            onEmpty: (x) => rooms.delete(x.code),
-            onResult: (x, result, members) => {
-              if (cfg.leaderboardEnabled) leaderboard.record(result, members, `${roomSerial.get(x)}:${x.round}`);
-            },
-            onReport: (x, rep) => reports.add({
-              at: new Date().toISOString(), room: x.code, roomInstance: x.instance, requestId: rep.requestId,
-              reporter: { id: rep.reporter.id, name: rep.reporter.name }, target: { id: rep.target.id, name: rep.target.name },
-              reason: rep.reason, details: rep.details, recentChat: rep.recentChat,
-            }),
-            timeScale: cfg.timeScale,
-            dropLobbyMs: 20_000 * cfg.timeScale,
-            dropGameMs: 60_000 * cfg.timeScale,
-          });
+          const r = makeRoom();
           if (msg.settings) r.handleSettings(msg.settings);
-          roomSerial.set(r, ++serial);
-          rooms.set(r.code, r);
           target = r;
         } else {
           if (failedJoins.exhausted(ip)) return refuse('limit', 'Too many wrong room codes. Please wait a few minutes.');
           if (!joins.take(ip)) return refuse('limit', 'Too many join attempts from your network. Please wait a few minutes.');
           target = rooms.get(cleanText(msg.code, 8).toUpperCase());
-          if (!target) {
+          // a Play Now room only admits the players it was made for (same answer as a wrong code)
+          if (!target || !matchmaker.mayJoin(target, msg.token)) {
             failedJoins.take(ip);
             return refuse('noroom', "We couldn't find that room. Check the code and try again.");
           }
         }
-        const joined = target.join({ token: msg.token, profile: cleanText(msg.profile, 128), name: msg.name, look: msg.look }, send, close);
-        if ('error' in joined) {
-          if (!target.members.length) rooms.delete(target.code);
-          return refuse(joined.error, joined.msg);
-        }
-        room = target;
-        me = joined;
-        markAuthed();
-        clearTimeout(helloTimer);
-        send({ t: 'welcome', id: me.id, code: room.code, ice: iceServersFor(cfg.turn) });
-        send({ t: 'state', s: room.viewFor(me) });
+        seat(target);
         return;
       }
-      if (!room || !me) return;
+      if (!room || !me) {
+        if (queued && msg.t === 'leave') { matchmaker.cancel(queued.token, queued); queued = null; }
+        return;
+      }
       // the seat may have been taken over by a newer socket, or the player removed: this socket is revoked
       if (!room.owns(me, send)) {
         room = null;
@@ -288,6 +324,7 @@ export function createGameServer(config: ServerConfig = loadConfig(), deps: { re
       perIp.dec(ip);
       if (!authed) unauthenticated.dec(ip);
       stats.connections--;
+      if (queued) { matchmaker.cancel(queued.token, queued); queued = null; }
       // only the socket that still owns the seat can mark it disconnected (Room.disconnect checks this)
       if (room && me) room.disconnect(me, send);
     });

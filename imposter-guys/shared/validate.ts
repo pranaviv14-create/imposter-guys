@@ -79,12 +79,12 @@ export function parseClientMsg(raw: unknown): ClientMsg | null {
   const m = raw;
   switch (m.t) {
     case 'hello':
-      return (m.action === 'create' || m.action === 'join')
+      return (m.action === 'create' || m.action === 'join' || m.action === 'queue')
         && str(m.token, LIMITS.token.max, LIMITS.token.min)
         && str(m.profile, LIMITS.profile)
         && str(m.name, LIMITS.name)
         && optStr(m.code, LIMITS.code)
-        && (m.action === 'create' || str(m.code, LIMITS.code, 1))
+        && (m.action !== 'join' || str(m.code, LIMITS.code, 1))
         && look(m.look)
         && (m.settings === undefined || settings(m.settings))
         ? (m as ClientMsg) : null;
