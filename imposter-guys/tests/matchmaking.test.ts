@@ -148,3 +148,38 @@ test('public rooms admit only their own players; private rooms work alongside', 
   const st = await host.waitFor((m) => m.t === 'state');
   assert.ok(st.t === 'state' && st.s.public === false, 'private room is not public');
 });
+
+test('pilot metrics: queue joins, cancels, leaves, matches, wait times, public disconnects, reconnects and drops', async () => {
+  const { port } = await server({ MATCHMAKING_ENABLED: '1', MATCHMAKING_ROOM_SIZE: '2', METRICS_TOKEN: 'metrics-test-token', TIMER_SCALE: '0.02' });
+  const metrics = async () => {
+    const r = await fetch(`http://127.0.0.1:${port}/api/metrics`, { headers: { authorization: 'Bearer metrics-test-token' } });
+    return (await r.json()).matchmaking;
+  };
+  assert.equal((await fetch(`http://127.0.0.1:${port}/api/metrics`)).status, 404, 'metrics need the token');
+  const quitter = new C(port); await quitter.hello('queue'); await settle();
+  await quitter.send({ t: 'leave' }); await settle();
+  const dropper = new C(port); await dropper.hello('queue'); await settle();
+  dropper.ws.terminate(); await settle(150);
+  const a = new C(port); await a.hello('queue'); await settle(300); // a waits ~300 ms
+  const b = new C(port); await b.hello('queue');
+  const [wa] = await Promise.all([welcome(a), welcome(b)]);
+  let m = await metrics();
+  assert.equal(m.joined, 4);
+  assert.equal(m.cancelled, 1);
+  assert.equal(m.leftWhileWaiting, 1);
+  assert.equal(m.matched, 2);
+  assert.equal(m.rooms, 1);
+  assert.equal(m.waitMs.samples, 2);
+  assert.ok(m.waitMs.max >= 250, `longest wait recorded (${m.waitMs.max} ms)`);
+  // a seated player loses the connection, then comes back to the same seat
+  a.ws.terminate(); await settle(100);
+  const back = new C(port, a.token, a.name); await back.hello('join', wa.t === 'welcome' ? wa.code : '');
+  assert.equal((await welcome(back)).t, 'welcome');
+  // b loses the connection and doesn't come back: the seat is dropped after the (scaled) grace period
+  b.ws.terminate(); await settle(800);
+  m = await metrics();
+  assert.equal(m.publicDisconnects, 2);
+  assert.equal(m.publicReconnects, 1);
+  assert.equal(m.publicDropped, 1);
+  assert.ok(!JSON.stringify(m).includes(a.token), 'no tokens in metrics');
+});

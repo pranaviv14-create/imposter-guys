@@ -119,7 +119,7 @@ export function createGameServer(config: ServerConfig = loadConfig(), deps: { re
         for (const r of rooms.values()) players += r.members.length;
         return json(res, 200, {
           rooms: rooms.size, players, ...stats,
-          matchmaking: { enabled: cfg.matchmaking.enabled, waiting: matchmaker.waiting(), load: matchmaker.load(), cap: cfg.matchmaking.cap, ...matchmaker.stats },
+          matchmaking: matchmaker.snapshot(),
           eventLoopLagMs: { mean: loop.mean / 1e6, p99: loop.percentile(99) / 1e6, max: loop.max / 1e6 },
           memoryMb: { rss: mem.rss / 1048576, heapUsed: mem.heapUsed / 1048576 },
         });
@@ -163,7 +163,9 @@ export function createGameServer(config: ServerConfig = loadConfig(), deps: { re
   function makeRoom(): Room {
     const r = new Room(newCode(), {
       onEmpty: (x) => { rooms.delete(x.code); matchmaker.roomClosed(x); },
+      onDropped: (x) => { if (x.isPublic) matchmaker.stats.publicDropped++; },
       onResult: (x, result, members) => {
+        if (x.isPublic) matchmaker.stats.publicGamesCompleted++; else matchmaker.stats.privateGamesCompleted++;
         if (cfg.leaderboardEnabled) leaderboard.record(result, members, `${roomSerial.get(x)}:${x.round}`);
       },
       onReport: (x, rep) => reports.add({
@@ -253,6 +255,7 @@ export function createGameServer(config: ServerConfig = loadConfig(), deps: { re
         if (room) return;
         const refuse = (code: string, text: string) => send({ t: 'error', code, msg: text });
         const seat = (target: Room): boolean => {
+          const returning = target.isPublic && target.members.some((x) => x.token === msg.token && !x.connected);
           const joined = target.join({ token: msg.token, profile: cleanText(msg.profile, 128), name: msg.name, look: msg.look }, send, close);
           if ('error' in joined) {
             if (!target.members.length) rooms.delete(target.code);
@@ -260,6 +263,7 @@ export function createGameServer(config: ServerConfig = loadConfig(), deps: { re
             return false;
           }
           if (queued) { matchmaker.cancel(msg.token, queued); queued = null; }
+          if (returning) matchmaker.stats.publicReconnects++;
           room = target;
           me = joined;
           markAuthed();
@@ -304,7 +308,7 @@ export function createGameServer(config: ServerConfig = loadConfig(), deps: { re
         return;
       }
       if (!room || !me) {
-        if (queued && msg.t === 'leave') { matchmaker.cancel(queued.token, queued); queued = null; }
+        if (queued && msg.t === 'leave') { matchmaker.cancel(queued.token, queued, 'cancel'); queued = null; }
         return;
       }
       // the seat may have been taken over by a newer socket, or the player removed: this socket is revoked
@@ -324,7 +328,8 @@ export function createGameServer(config: ServerConfig = loadConfig(), deps: { re
       perIp.dec(ip);
       if (!authed) unauthenticated.dec(ip);
       stats.connections--;
-      if (queued) { matchmaker.cancel(queued.token, queued); queued = null; }
+      if (queued) { matchmaker.cancel(queued.token, queued, 'disconnect'); queued = null; }
+      if (room?.isPublic && me && room.owns(me, send)) matchmaker.stats.publicDisconnects++;
       // only the socket that still owns the seat can mark it disconnected (Room.disconnect checks this)
       if (room && me) room.disconnect(me, send);
     });

@@ -21,7 +21,11 @@ export interface QueueEntry {
   send: (m: ServerMsg) => void;
   /** seats this player in `room` through the normal join path; returns false if that failed */
   assign: (room: Room) => boolean;
+  /** set by the matchmaker: when this tab first joined the queue (kept across a refresh) */
+  queuedAt?: number;
 }
+
+const pct = (xs: number[], p: number) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))]; };
 
 export type EnqueueResult =
   | { kind: 'disabled' }
@@ -42,7 +46,16 @@ export class Matchmaker {
   private publicRooms = new Set<Room>();
   private allowed = new WeakMap<Room, Set<string>>();
   private seatedIn = new Map<string, Room>();
-  stats = { matched: 0, full: 0, rooms: 0 };
+  /** pilot counters since the server started (no personal data) */
+  stats = {
+    joined: 0, matched: 0, full: 0, rooms: 0,
+    cancelled: 0, leftWhileWaiting: 0,
+    publicDisconnects: 0, publicReconnects: 0, publicDropped: 0,
+    publicGamesCompleted: 0, privateGamesCompleted: 0,
+  };
+  /** the last WAITS_KEPT queue wait times (ms), for p50/p95 */
+  private waits: number[] = [];
+  static readonly WAITS_KEPT = 500;
 
   constructor(readonly opts: MatchmakingOptions, private createRoom: () => Room) {}
 
@@ -65,7 +78,10 @@ export class Matchmaker {
     const seated = this.seatedIn.get(e.token);
     if (seated && this.publicRooms.has(seated)) return { kind: 'seated', room: seated };
     if (!this.queue.has(e.token) && this.load() >= this.opts.cap) { this.stats.full++; return { kind: 'full' }; }
-    // same tab again (double click, refresh, reconnect): keep its place, use the newest socket
+    // same tab again (double click, refresh, reconnect): keep its place and its start time, use the newest socket
+    const prev = this.queue.get(e.token);
+    e.queuedAt = prev?.queuedAt ?? Date.now();
+    if (!prev) this.stats.joined++;
     this.queue.set(e.token, e);
     this.broadcast();
     this.tryMatch();
@@ -73,10 +89,23 @@ export class Matchmaker {
   }
 
   /** Removes the entry if it is still this socket's (a newer socket for the same tab keeps its place). */
-  cancel(token: string, entry: QueueEntry) {
+  cancel(token: string, entry: QueueEntry, why: 'cancel' | 'disconnect' | 'other' = 'other') {
     if (this.queue.get(token) !== entry) return;
     this.queue.delete(token);
+    if (why === 'cancel') this.stats.cancelled++;
+    if (why === 'disconnect') this.stats.leftWhileWaiting++;
     this.broadcast();
+  }
+
+  /** Pilot metrics for /api/metrics: counts and wait times only. */
+  snapshot() {
+    return {
+      enabled: this.opts.enabled, cap: this.opts.cap, roomSize: this.opts.roomSize,
+      waiting: this.queue.size, load: this.load(), publicRooms: this.publicRooms.size,
+      ...this.stats,
+      waitMs: { samples: this.waits.length, p50: pct(this.waits, 50), p95: pct(this.waits, 95), max: this.waits.length ? Math.max(...this.waits) : null },
+      longestCurrentWaitMs: this.queue.size ? Date.now() - Math.min(...[...this.queue.values()].map((e) => e.queuedAt ?? Date.now())) : 0,
+    };
   }
 
   /** Called when a public room empties. */
@@ -97,7 +126,10 @@ export class Matchmaker {
       this.publicRooms.add(room);
       this.allowed.set(room, new Set(group.map((e) => e.token)));
       this.stats.rooms++;
+      const now = Date.now();
       for (const e of group) {
+        this.waits.push(now - (e.queuedAt ?? now));
+        if (this.waits.length > Matchmaker.WAITS_KEPT) this.waits.shift();
         this.seatedIn.set(e.token, room);
         if (e.assign(room)) this.stats.matched++;
       }
