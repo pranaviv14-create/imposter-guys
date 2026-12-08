@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { WebSocketServer, type WebSocket } from 'ws';
-import type { ServerMsg } from '../shared/types.ts';
+import { MAX_ONLINE_PLAYERS, type ServerMsg } from '../shared/types.ts';
 import { parseClientMsg } from '../shared/validate.ts';
 import { cleanText } from '../shared/words.ts';
 import { loadConfig, type ServerConfig } from './config.ts';
@@ -105,7 +105,14 @@ export function createGameServer(config: ServerConfig = loadConfig(), deps: { re
     }
     if (pathname.startsWith('/api/')) {
       res.setHeader('access-control-allow-origin', '*');
-      if (pathname === '/api/health') return json(res, 200, { ok: true, service: SERVICE, rooms: rooms.size, reportStore: reports.kind ?? 'custom', release: cfg.release || undefined, matchmaking: cfg.matchmaking.enabled });
+      if (pathname === '/api/health') return json(res, 200, { ok: true, service: SERVICE, rooms: rooms.size, reportStore: reports.kind ?? 'custom', release: cfg.release || undefined, matchmaking: cfg.matchmaking.enabled, instantPublic: true });
+      if (pathname === '/api/rooms') {
+        const listed = cfg.matchmaking.enabled ? [...rooms.values()].filter(r => r.isPublic && !matchmaker.isPublic(r) && r.members.some(m => m.connected)) : [];
+        return json(res, 200, { rooms: listed.map(r => {
+          const host = r.get(r.hostId);
+          return { code: r.code, host: host?.name, color: host?.look.color, players: r.members.length, max: MAX_ONLINE_PLAYERS, status: r.phase };
+        }) });
+      }
       if (pathname === '/api/leaderboard') {
         return json(res, 200, cfg.leaderboardEnabled ? { enabled: true, rows: leaderboard.top(50) } : { enabled: false, rows: [] });
       }
@@ -289,9 +296,16 @@ export function createGameServer(config: ServerConfig = loadConfig(), deps: { re
         }
         let target: Room | undefined;
         if (msg.action === 'create') {
+          if (msg.listed && !cfg.matchmaking.enabled) return refuse('mm-off', 'Public rooms are unavailable.');
+          if (msg.listed && msg.autoJoin) {
+            if (!joins.take(ip)) return refuse('limit', 'Too many join attempts. Please try again later.');
+            const open = [...rooms.values()].find(r => r.isPublic && !matchmaker.isPublic(r) && r.phase === 'lobby' && r.members.length < MAX_ONLINE_PLAYERS && r.members.some(m => m.connected));
+            if (open) { seat(open); return; }
+          }
           if (!creates.take(ip)) return refuse('limit', 'Too many new rooms from your network. Please wait a few minutes.');
           if (rooms.size >= L.maxRooms) return refuse('busy', 'The game is very busy right now. Please try again in a few minutes.');
           const r = makeRoom();
+          r.isPublic = msg.listed === true;
           if (msg.settings) r.handleSettings(msg.settings);
           target = r;
         } else {

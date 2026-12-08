@@ -40,6 +40,7 @@ async function player(name, { code, delay = 0 } = {}) {
   await p.goto(`${BASE}/play/online${code ? `?join=${code}` : ''}`);
   await p.fill('#name', name);
   await p.click('#go');
+  if (!code) await p.click('#vis-private');
   await p.waitForSelector('[data-testid=room-code]');
   return p;
 }

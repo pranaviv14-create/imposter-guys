@@ -83,6 +83,8 @@ export function parseClientMsg(raw: unknown): ClientMsg | null {
         && str(m.token, LIMITS.token.max, LIMITS.token.min)
         && str(m.profile, LIMITS.profile)
         && str(m.name, LIMITS.name)
+        && (m.listed === undefined || typeof m.listed === 'boolean')
+        && (m.autoJoin === undefined || typeof m.autoJoin === 'boolean')
         && optStr(m.code, LIMITS.code)
         && (m.action !== 'join' || str(m.code, LIMITS.code, 1))
         && look(m.look)

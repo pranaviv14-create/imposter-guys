@@ -99,7 +99,7 @@ export interface PublicState {
 }
 
 export type ClientMsg =
-  | { t: 'hello'; action: 'create' | 'join' | 'queue'; code?: string; token: string; profile: string; name: string; look: Look; settings?: Partial<RoomSettings> }
+  | { t: 'hello'; action: 'create' | 'join' | 'queue'; listed?: boolean; autoJoin?: boolean; code?: string; token: string; profile: string; name: string; look: Look; settings?: Partial<RoomSettings> }
   | { t: 'ready'; v: boolean }
   | { t: 'look'; look: Look }
   | { t: 'cam'; on: boolean }

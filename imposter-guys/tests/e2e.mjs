@@ -35,6 +35,7 @@ async function enter(name, code) {
   await page.goto(`${BASE}/play/online${code ? `?join=${code}` : ''}`);
   await page.fill('#name', name);
   await page.click('#go');
+  if (!code) await page.click('#vis-private');
   await page.waitForSelector('[data-testid=room-code]');
   page.name = name;
   return page;

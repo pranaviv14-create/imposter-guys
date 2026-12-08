@@ -62,6 +62,7 @@ async function player(base, name, code, { dropFirstReportAck = false, controllab
   await p.goto(`${base}/play/online${code ? `?join=${code}` : ''}`);
   await p.fill('#name', name);
   await p.click('#go');
+  if (!code) await p.click('#vis-private');
   await p.waitForSelector('[data-testid=room-code]');
   p.outage = () => { link.down = true; link.current?.close({ code: 1006, reason: 'outage' }); };
   p.restore = () => { link.down = false; };
